@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>OmniBan — Unified Discord Moderation</title>
+  <meta name="description" content="Keep moderation in sync across multiple Discord servers with OmniBan.">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&display=swap" rel="stylesheet"/>
+  <style>
+    body {
+      margin: 0;
+      font-family: 'Inter', sans-serif;
+      background: #2C2C2E;
+      color: #E0E0E0;
+    }
+
+    header {
+      background: #1F1F21;
+      padding: 10px 40px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    header img {
+      height: 50px;
+    }
+
+    nav a {
+      color: #E0E0E0;
+      margin-left: 20px;
+      text-decoration: none;
+      font-weight: 600;
+      transition: color 0.2s;
+    }
+
+    nav a:hover {
+      color: #58B4FF;
+    }
+
+    .hero {
+      padding: 60px 40px;
+      text-align: center;
+    }
+
+    .hero img {
+      width: 300px;
+      margin-bottom: 20px;
+    }
+
+    .hero h2 {
+      font-size: 2.5rem;
+      margin-bottom: 10px;
+      color: #F5F5F5;
+    }
+
+    .hero p {
+      font-size: 1.1rem;
+      max-width: 700px;
+      margin: 0 auto 30px;
+      color: #B0B0B0;
+    }
+
+    .btn {
+      background: #58B4FF;
+      color: #1F1F21;
+      padding: 12px 24px;
+      font-weight: 700;
+      border: none;
+      border-radius: 8px;
+      cursor: pointer;
+      text-decoration: none;
+      transition: background 0.3s;
+    }
+
+    .btn:hover {
+      background: #7EC9FF;
+    }
+
+    .section {
+      padding: 60px 40px;
+      max-width: 1000px;
+      margin: auto;
+    }
+
+    .features {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 20px;
+    }
+
+    .feature {
+      background: #3A3A3D;
+      padding: 20px;
+      border-radius: 12px;
+      transition: transform 0.2s;
+    }
+
+    .feature:hover {
+      transform: translateY(-5px);
+    }
+
+    .feature h3 {
+      color: #58B4FF;
+      margin-top: 0;
+    }
+
+    .footer {
+      background: #1A1A1C;
+      padding: 20px 40px;
+      text-align: center;
+      font-size: 0.9rem;
+      color: #888;
+    }
+  </style>
+</head>
+<body>
+
+  <header>
+    <img src="logo-globe.png" alt="OmniBan Logo"/>
+    <nav>
+      <a href="#features">Features</a>
+      <a href="#demo">Live Sync</a>
+      <a href="#login" class="btn">Add to your server</a>
+    </nav>
+  </header>
+
+  <section class="hero">
+    <img src="logo-text.png" alt="OMNIBAN Logo"/>
+    <h2>Moderation That Follows</h2>
+    <p>OmniBan automatically keeps bans, warns, and mutes synchronized across all your linked Discord servers — instantly and reliably.</p>
+    <a href="#login" class="btn">Get Started with Discord</a>
+  </section>
+
+  <section class="section" id="features">
+    <h2 style="text-align: center; color: #F0F0F0;">Why OmniBan?</h2>
+    <div class="features">
+      <div class="feature">
+        <h3>Cross-Server Sync</h3>
+        <p>Bans in one server instantly apply to all linked servers.</p>
+      </div>
+      <div class="feature">
+        <h3>Auto Moderation</h3>
+        <p>Define global punishments and triggers across all communities.</p>
+      </div>
+      <div class="feature">
+        <h3>Audit Trails</h3>
+        <p>Track actions taken on any server with full visibility.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="demo">
+    <h2 style="text-align:center; color: #F0F0F0;">Live Sync Preview</h2>
+    <p style="text-align:center;">(Demo Coming Soon)</p>
+  </section>
+
+  <section class="section" id="login" style="text-align:center;">
+    <h2 style="color:#F5F5F5;">Connect Your Servers</h2>
+    <p style="color:#B0B0B0;">Authorize OmniBan with your Discord account to begin syncing moderation across your servers.</p>
+    <a href="https://discord.com/oauth2/authorize?client_id=1356359432338145330&permissions=8&scope=bot%20applications.commands" class="btn">Authorize OmniBan</a>
+  </section>
+
+  <footer class="footer">
+    &copy; 2025 Yingnetwork — All rights reserved.
+  </footer>
+
+</body>
+</html>

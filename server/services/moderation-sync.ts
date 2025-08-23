@@ -11,7 +11,7 @@ export async function syncBanToAllServers(ban: Ban) {
   }
 
   // Get all connected servers
-  for (const guild of client.guilds.cache.values()) {
+  for (const guild of Array.from(client.guilds.cache.values())) {
     try {
       await guild.bans.create(ban.discordUserId, {
         reason: `OmniBan Global: ${ban.reason}`,
@@ -44,7 +44,7 @@ export async function syncUnbanToAllServers(discordUserId: string) {
   }
 
   // Get all connected servers
-  for (const guild of client.guilds.cache.values()) {
+  for (const guild of Array.from(client.guilds.cache.values())) {
     try {
       await guild.bans.remove(discordUserId, 'OmniBan Global Unban');
       successful.push(guild.id);

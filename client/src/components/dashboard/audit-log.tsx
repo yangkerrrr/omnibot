@@ -6,7 +6,7 @@ import { Ban, UserCheck, RefreshCw } from "lucide-react";
 export default function AuditLog() {
   const { data: auditLogs, isLoading } = useQuery({
     queryKey: ['/api/audit-logs'],
-    select: (data) => data?.slice(0, 10) || [],
+    select: (data) => Array.isArray(data) ? data.slice(0, 10) : [],
   });
 
   const getActionIcon = (action: string) => {

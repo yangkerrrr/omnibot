@@ -1,15 +1,22 @@
 import { useQuery } from "@tanstack/react-query";
 import { Server, Ban, RefreshCw, Clock } from "lucide-react";
 
+interface DashboardStats {
+  serverCount: number;
+  activeBans: number;
+  totalSyncs: number;
+  recentActivity: any[];
+}
+
 export default function StatsCards() {
-  const { data: stats, isLoading } = useQuery({
+  const { data: stats, isLoading } = useQuery<DashboardStats>({
     queryKey: ['/api/dashboard/stats'],
   });
 
   const cards = [
     {
       title: "Connected Servers",
-      value: stats?.serverCount || 0,
+      value: stats?.serverCount ?? 0,
       change: "+2",
       changeLabel: "this week",
       icon: Server,
@@ -17,7 +24,7 @@ export default function StatsCards() {
     },
     {
       title: "Active Bans",
-      value: stats?.activeBans || 0,
+      value: stats?.activeBans ?? 0,
       change: "+12",
       changeLabel: "today",
       icon: Ban,
@@ -25,7 +32,7 @@ export default function StatsCards() {
     },
     {
       title: "Sync Actions",
-      value: stats?.totalSyncs || 0,
+      value: stats?.totalSyncs ?? 0,
       change: "+89",
       changeLabel: "today",
       icon: RefreshCw,

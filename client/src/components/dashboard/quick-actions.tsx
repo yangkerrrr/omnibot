@@ -9,7 +9,7 @@ interface QuickActionsProps {
 export default function QuickActions({ onOpenBanModal }: QuickActionsProps) {
   const { data: recentActivity } = useQuery({
     queryKey: ['/api/audit-logs'],
-    select: (data) => data?.slice(0, 3) || [],
+    select: (data) => Array.isArray(data) ? data.slice(0, 3) : [],
   });
 
   return (

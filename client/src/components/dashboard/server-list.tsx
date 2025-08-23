@@ -57,7 +57,7 @@ export default function ServerList() {
       </div>
 
       <div className="space-y-3">
-        {servers && servers.length > 0 ? (
+        {servers && Array.isArray(servers) && servers.length > 0 ? (
           servers.map((server: any) => (
             <div
               key={server.id}

@@ -26,7 +26,7 @@ export async function initializeBot() {
     await registerCommands(readyClient);
     
     // Update server data for all connected guilds
-    for (const guild of readyClient.guilds.cache.values()) {
+    for (const guild of Array.from(readyClient.guilds.cache.values())) {
       try {
         const existingServer = await storage.getServerByDiscordId(guild.id);
         if (existingServer) {

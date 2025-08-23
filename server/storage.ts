@@ -1,6 +1,6 @@
 import { users, servers, bans, banSyncs, auditLogs, type User, type InsertUser, type Server, type InsertServer, type Ban, type InsertBan, type BanSync, type AuditLog, type InsertAuditLog } from "@shared/schema";
 import { db } from "./db";
-import { eq, and, desc } from "drizzle-orm";
+import { eq, and, desc, sql } from "drizzle-orm";
 
 export interface IStorage {
   // User methods

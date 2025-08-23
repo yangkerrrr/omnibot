@@ -62,7 +62,7 @@ export function initializeDiscordAuth(app: Express) {
       return done(null, user);
     } catch (error) {
       console.error('Error in Discord OAuth:', error);
-      return done(error, null);
+      return done(error, undefined);
     }
   }));
 

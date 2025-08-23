@@ -6,14 +6,21 @@ interface SidebarProps {
   onOpenBanModal: () => void;
 }
 
+interface DashboardStats {
+  serverCount: number;
+  activeBans: number;
+  totalSyncs: number;
+  recentActivity: any[];
+}
+
 export default function Sidebar({ onOpenBanModal }: SidebarProps) {
-  const { data: stats } = useQuery({
+  const { data: stats } = useQuery<DashboardStats>({
     queryKey: ['/api/dashboard/stats'],
   });
 
   const navItems = [
     { icon: LayoutDashboard, label: "Overview", active: true },
-    { icon: Server, label: "Servers", count: stats?.serverCount },
+    { icon: Server, label: "Servers", count: stats?.serverCount ?? 0 },
     { icon: Gavel, label: "Moderation" },
     { icon: FileText, label: "Audit Logs" },
     { icon: Settings, label: "Settings" },
@@ -79,7 +86,7 @@ export default function Sidebar({ onOpenBanModal }: SidebarProps) {
             </div>
             <div className="flex justify-between text-xs text-discord-text-muted mt-1">
               <span>Sync Actions</span>
-              <span data-testid="text-sync-count">{stats?.totalSyncs || 0}</span>
+              <span data-testid="text-sync-count">{stats?.totalSyncs ?? 0}</span>
             </div>
           </div>
         </div>

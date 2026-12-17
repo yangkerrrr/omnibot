@@ -259,7 +259,9 @@ client.on(Events.MessageCreate,async(message:Message)=>{
 client.once(Events.ClientReady,ready=>console.log(`OmniBot ready as ${ready.user.tag}`));
 export async function startBot(){
   const token=process.env.DISCORD_TOKEN;if(!token){console.warn('DISCORD_TOKEN is unset; bot disabled.');return;}
-  await client.login(token);await refreshRegisteredCommands();
+  await client.login(token);
+  if(!client.isReady())await new Promise<void>(resolve=>client.once(Events.ClientReady,()=>resolve()));
+  await refreshRegisteredCommands();
   const activeTakeovers=db.prepare("SELECT id FROM tickets WHERE status='open' AND ai_takeover=1 AND claimed_by IS NULL").all() as any[];
   for(const ticket of activeTakeovers)void enqueueAiTurn(ticket.id,'takeover');
   setInterval(()=>{void runAiSweep();void runCommunitySweep(client);},60_000);

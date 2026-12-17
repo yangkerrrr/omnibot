@@ -1,0 +1,43 @@
+# OmniBot project log
+
+## Total objectives
+- Research the rebooted We Create SMP context and shape OmniBot's support flows.
+- Add a Discord support bot with Components V2 interactions and ticket features guided by Discord Tickets.
+- Build a custom Bloob-inspired web console for ticket and bot operations.
+- Target Bloob’s community suite while omitting music and features the user considers complex; prioritize ticketing, message building, moderation, safety, and community operations.
+- Add Groq follow-up after 30 minutes without staff attention.
+- Redesign the brand in SVG, including a banner, wordmark, combined mark, and icon.
+- Keep this log current with goals, decisions, completed work, and remaining work.
+
+## Progress
+- Found the intended existing GitHub project, `yangkerrrr/omnibot`; inspected its current dashboard and moderation bot. Work is being prepared on branch `v2`, preserving the main branch app.
+- Created a self-contained v2 implementation in `v2/`, leaving the current app and default branch untouched.
+- Reviewed supplied SVG files at `E:\omniban.svg` and `E:\omnibot banner.svg`; created new gradient/glow vector marks from their palette/motif references.
+- Research: CurseForge describes We Create SMP as the official Create-focused modpack with Vanilla+, exploration, tech, and multiplayer content for Minecraft 1.21.1 / NeoForge: https://www.curseforge.com/minecraft/modpacks/we-create-smp.
+- Research: Discord Tickets supports ticket categories and creation by `/new`, message context, staff user context, panel buttons/select menus, and DM; category-based questions/topics, transcripts, claims, and portal import/export are documented: https://discordtickets.app/features/ and https://discordtickets.app/getting-started/.
+- Research: upstream `discord-tickets/bot` is GPL-3.0. This implementation uses its feature set as a reference; it does not copy its source. https://github.com/discord-tickets/bot.
+- Direct inspection of https://bloob.lol/ confirms Bloob is a Discord community suite. The home page describes 116 commands and a dashboard, activity and security; showcased features include rich presence profiles/templates, Components V2 message builder, antinuke, content filter, antiraid, moderation cases/jail, server logs, tickets, voice channels, autoroles, backups, birthdays/confessions, giveaways, levels, economy, family, bump reminders, and music. Search/API endpoint: https://bloob.lol/.well-known/search?q=status%20presence.
+- User clarified scope: target the full Bloob feature suite while leaving out music and more complicated systems. Proposed lower-complexity scope: ticketing, Components V2 message building, routine moderation, basic filtering/logging, welcome/auto roles, giveaways, levels, birthdays/confessions. Treat personal status/profile automation, family/economy, backups, advanced voice tooling, and advanced anti-nuke/anti-raid as deferred.
+- Bloob dark styling uses near-black surfaces (#0a0a0c), charcoal fills (#16161a), restrained fine white rings, large rounded panels, Satoshi and Geist Mono typography, and a mint accent (#2ed3a0). The portal stylesheet was revised toward these details.
+- Security: credentials were posted in chat; they were not written to files. Rotate/revoke them before deployment and use fresh environment secrets.
+
+## Decisions
+- Keep v2 isolated in its own directory and branch because the existing repo has a separate moderation app.
+- Use a custom console and Components V2 ticket messages, not the original default dashboard or default embed-based ticket panel.
+- Keep tokens/keys outside the repository.
+
+## Completed
+- Initial scope/research and workspace logging.
+- Confirmed Bloob feature categories and design tokens from its official homepage/search endpoint.
+- New OmniBot SVG emblem, wordmark, banner, and combined lockup.
+- Initial bot runtime with configurable categories, private tickets, modal intake, DM intake, staff assignment/close, transcripts, and Groq sweep, and Discord Components V2 ticket/panel components.
+- Initial custom portal with ticket inbox, categories, automation and settings views, and JSON export/import APIs.
+- Prepared files for the existing repo's `v2` branch.
+- TypeScript and portal production builds pass. Portal starts with the Discord bot disabled when no token is configured; health, portal, and access-code login routes returned 200/valid session in local runtime checks.
+
+## Remaining
+- Implement the user-selected lower-complexity Bloob community modules and expand ticket feature parity beyond this first working slice.
+- Review UI and bot flows; verify critical feature behavior.
+- Commit and push branch `v2`, then open and attach a draft review in Codex.
+- Current v2 branch is a working ticketing and portal foundation, not full Bloob parity yet. Full production readiness still requires configured Discord app, rotated secrets, persistent hosting, and stronger multi-user portal auth.
+

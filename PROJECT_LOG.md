@@ -59,3 +59,8 @@
 - Expand ticket feature parity with context-menu creation, transfers/moves, and inactivity automation.
 - Run an end-to-end live Discord review of AI takeover, command toggles, channel selectors, regex moderation, levels, and giveaway management.
 - Ticket context menus, transfer/move, and inactivity automation remain missing. The assistant-to-Discord gateway goal still needs separate design and implementation. Full production deployment still requires persistent hosting and stronger multi-user portal auth.
+
+## Latest update
+- Added a staff-only `/ticket launcher` action for linked tickets. Assigned staff can request the same launcher functions the support AI can: list instances, retrieve an installed mod list, share the latest scrubbed log, and request a per-instance memory change.
+- Requests are announced in the ticket, require player approval in WCSMP Launcher → Settings → Support, and post the returned result back into the ticket. Staff action and outcome are added to the audit log.
+- Added `/ticket launcher` and `/ticket link-launcher` enablement toggles to the custom dashboard command controls.

@@ -5,6 +5,7 @@ The user wants Bloob’s community suite and Discord Tickets-style support. They
 ## In scope
 
 - Ticket categories, panels, staff queues, private tickets, intake questions, claim/close/transcript, and Groq follow-up.
+- Linked WCSMP Launcher diagnostics available to assigned staff through `/ticket launcher`, matching AI capabilities with player approval per request.
 - Components V2 message builder.
 - Dashboard controls for slash-command enablement, phrase tags and regex filters, level configuration and member-level edits, giveaway creation/end, and live server status.
 - Routine moderation and case/log history.
@@ -23,6 +24,7 @@ The user wants Bloob’s community suite and Discord Tickets-style support. They
 - SQLite-backed categories and ticket state; `/new`, channel-picker `/panel`, DM intake, topic/questions, private channel creation, staff claim/close/transcript actions, transcript logs, custom portal, and Groq first response after 30 minutes without a staff reply/claim.
 - Handbook-grounded diagnose-first AI responses using the full paginated ticket conversation (with summaries for oversized older context), staff-triggered immediate AI takeover, ordered per-ticket response queue, transcript persistence, and explicit staff claim/hand-back control. Staff replies alone do not release takeover.
 - Components V2 ticket panel and ticket opening message.
+- Staff `/ticket launcher` requests for instance lists, installed mods, scrubbed latest logs, and memory changes; each action is approved in the linked launcher, results are posted back to the ticket, and command enablement is exposed in the portal.
 - Portal category, ticket queue, automation, settings, and JSON export/import views.
 - Components V2 message builder with optional link button.
 - Routine `/warn`, `/kick`, `/timeout`, `/ban`, `/unban`, and `/case` commands with moderation case history.

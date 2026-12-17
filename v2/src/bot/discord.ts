@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { db, setting } from './db.js';
 import { communityCommands, setupCommunityHandlers, runCommunitySweep } from './community.js';
 import { SUPPORT_HANDBOOK_CONTEXT } from './support-context.js';
-import { createLauncherPairCode, launcherToolDefinitions, performLauncherTool } from './launcher-support.js';
+import { createLauncherPairCode, launcherToolDefinitions, performLauncherTool, requestLauncherAction } from './launcher-support.js';
 
 export const client = new Client({
   intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages, GatewayIntentBits.DirectMessages, GatewayIntentBits.MessageContent, GatewayIntentBits.GuildMembers],
@@ -72,10 +72,26 @@ const disabledCommands = () => JSON.parse(setting('disabled_commands')?.value ||
 function ticketCommand(disabled: string[]) {
   const definitions = [
     ['claim','Claim this ticket and hand it back to staff.'], ['takeover','Start an immediate AI support takeover.'],
-    ['close','Close and archive this ticket.'], ['transcript','Get a transcript.'], ['link-launcher','Link your WCSMP Launcher to this support ticket.']
+    ['close','Close and archive this ticket.'], ['transcript','Get a transcript.'], ['link-launcher','Link your WCSMP Launcher to this support ticket.'],
+    ['launcher','Ask the linked launcher for diagnostics or an approved setting change.']
   ] as const;
   const builder = new SlashCommandBuilder().setName('ticket').setDescription('Manage the current support ticket');
-  for (const [name,description] of definitions) if (!disabled.includes(`ticket:${name}`)) builder.addSubcommand(sub=>sub.setName(name).setDescription(description));
+  for (const [name,description] of definitions) if (!disabled.includes(`ticket:${name}`)) builder.addSubcommand(sub=>{
+    sub.setName(name).setDescription(description);
+    if(name==='launcher')sub
+      .addStringOption(option=>option.setName('action').setDescription('Launcher request').setRequired(true).addChoices(
+        {name:'List game instances',value:'list_instances'},
+        {name:'Share installed mods',value:'list_mods'},
+        {name:'Share latest log',value:'share_latest_log'},
+        {name:'Change instance memory',value:'change_memory'}
+      ))
+      .addStringOption(option=>option.setName('instance_id').setDescription('Instance ID from the launcher list'))
+      .addStringOption(option=>option.setName('setting').setDescription('Memory setting').addChoices(
+        {name:'Minimum memory',value:'min_memory_mb'}, {name:'Maximum memory',value:'max_memory_mb'}
+      ))
+      .addIntegerOption(option=>option.setName('value').setDescription('Memory in MB (512–32768)').setMinValue(512).setMaxValue(32768));
+    return sub;
+  });
   return builder.toJSON();
 }
 function registeredCommands() {
@@ -84,7 +100,7 @@ function registeredCommands() {
     new SlashCommandBuilder().setName('new').setDescription('Open an OmniBot support ticket'),
     new SlashCommandBuilder().setName('panel').setDescription('Post the OmniBot support panel').addChannelOption(option=>option.setName('channel').setDescription('Channel where the panel should appear').addChannelTypes(ChannelType.GuildText,ChannelType.GuildAnnouncement).setRequired(true))
   ].filter(command=>!disabled.includes(command.name)).map(command=>command.toJSON());
-  if (!disabled.includes('ticket') && !['claim','takeover','close','transcript','link-launcher'].every(sub=>disabled.includes(`ticket:${sub}`))) core.push(ticketCommand(disabled));
+  if (!disabled.includes('ticket') && !['claim','takeover','close','transcript','link-launcher','launcher'].every(sub=>disabled.includes(`ticket:${sub}`))) core.push(ticketCommand(disabled));
   return [...core,...communityCommands.filter((command:any)=>!disabled.includes(command.name))];
 }
 export async function refreshRegisteredCommands() {
@@ -249,6 +265,38 @@ client.on(Events.InteractionCreate,async interaction=>{
         }
         const category=db.prepare('SELECT * FROM categories WHERE id=?').get(ticket.category_id) as any;
         if(!isStaff(interaction.member as GuildMember,category))return interaction.reply({content:'Only assigned ticket staff can use this action.',flags:MessageFlags.Ephemeral});
+        if(sub==='launcher'){
+          const action=interaction.options.getString('action',true);
+          const linked=db.prepare('SELECT launcher_id FROM launcher_pairs WHERE ticket_id=? AND user_id=?').get(ticket.id,ticket.creator_id);
+          if(!linked)return interaction.reply({content:'The ticket creator needs to link WCSMP Launcher first with `/ticket link-launcher`. Launcher requests are only available on a linked ticket.',flags:MessageFlags.Ephemeral});
+          const instanceId=interaction.options.getString('instance_id')||'';
+          const memorySetting=interaction.options.getString('setting')||'';
+          const value=interaction.options.getInteger('value');
+          if((action==='list_mods'||action==='share_latest_log'||action==='change_memory')&&!instanceId)
+            return interaction.reply({content:'Run `/ticket launcher action:List game instances` first, then use an instance ID returned in the ticket.',flags:MessageFlags.Ephemeral});
+          if(action==='change_memory'&&(!memorySetting||value===null))
+            return interaction.reply({content:'For a memory change, choose a setting and a value in MB (512–32768). The launcher will ask the player to approve it.',flags:MessageFlags.Ephemeral});
+          const payload:Record<string,unknown>=action==='change_memory'
+            ? {instanceId,setting:memorySetting,value}
+            : action==='list_mods'||action==='share_latest_log' ? {instanceId} : {};
+          const labels:Record<string,string>={list_instances:'list game instances',list_mods:'share installed mods',share_latest_log:'share the latest log',change_memory:`change ${memorySetting==='min_memory_mb'?'minimum':'maximum'} memory to ${value} MB`};
+          await interaction.reply({content:`Requesting the launcher to ${labels[action]||'perform this action'}. The ticket creator must approve this request in WCSMP Launcher → Settings → Support.`,flags:MessageFlags.Ephemeral});
+          db.prepare('INSERT INTO audit_log(action,actor_id,detail,created_at) VALUES (?,?,?,?)').run('ticket.launcher.request',interaction.user.id,`ticket=${ticket.id}; action=${action}`,Date.now());
+          const target=interaction.channel as TextChannel;
+          void requestLauncherAction(ticket.id,ticket.creator_id,action,payload,120_000,async kind=>{
+            await target.send({content:`🔐 <@${ticket.creator_id}> OmniBot requests permission to ${labels[kind]||'use launcher support'}. Open **WCSMP Launcher → Settings → Support** to review it.`,allowedMentions:{users:[ticket.creator_id]}});
+          }).then(async result=>{
+            const body=JSON.stringify(result,null,2);
+            const text=body.length>1600?`${body.slice(0,1580)}… (result shortened)`:body;
+            const heading=(result as any)?.pending?'Launcher request still pending approval':(result as any)?.declined?'Player declined launcher request':(result as any)?.error?'Launcher request did not complete':'Launcher request result';
+            await target.send({content:`🧰 **${heading}** · requested by <@${interaction.user.id}>\n\`\`\`json\n${text}\n\`\`\``,allowedMentions:{parse:[]}});
+            db.prepare('INSERT INTO audit_log(action,actor_id,detail,created_at) VALUES (?,?,?,?)').run('ticket.launcher.result',interaction.user.id,`ticket=${ticket.id}; action=${action}; outcome=${(result as any)?.error?'error':(result as any)?.declined?'declined':(result as any)?.pending?'pending':'completed'}`,Date.now());
+          }).catch(async error=>{
+            console.error('Staff launcher request failed',ticket.id,error);
+            await target.send({content:`⚠️ The launcher request failed: ${error instanceof Error?error.message:'Unexpected error'}`,allowedMentions:{parse:[]}}).catch(()=>{});
+          });
+          return;
+        }
         if(sub==='claim'){
           db.prepare('UPDATE tickets SET claimed_by=?,ai_takeover=0 WHERE id=?').run(interaction.user.id,ticket.id);
           await (interaction.channel as TextChannel).send(`🫴 <@${interaction.user.id}> took over from OmniBot and claimed this ticket.`);

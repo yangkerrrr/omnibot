@@ -13,6 +13,7 @@ OmniBot v2 is the ticketing and support console for the rebooted We Create SMP D
 - Handbook-grounded diagnose-first troubleshooting, with immediate staff-triggered AI takeover and turn-ordered replies until staff claims the ticket.
 - AI responses read the full chronological ticket-channel history; oversized older sections are summarized while recent turns remain intact. Staff messages alone do not end takeover.
 - Ticket creators can pair one WCSMP Launcher using `/ticket link-launcher`. OmniBot launcher tools request player approval in the launcher before sharing instances, mod lists, or scrubbed logs, or changing per-instance memory settings.
+- Assigned ticket staff can use `/ticket launcher` to request the same linked-launcher diagnostics and memory changes available to the AI. The ticket creator must approve every request in Launcher Settings → Support; results return in the ticket.
 - Community features: routine moderation cases, word filtering, welcome messages, auto roles, giveaways, levels, birthdays, and anonymous confessions.
 - Dashboard controls for every slash command, channel and role dropdowns, tagged phrase/regex filters, level settings and edits, and giveaway creation/ending.
 - Original-inspired SVG emblem, wordmark, combined mark, light-surface emblem, and banner in `public/brand/`.

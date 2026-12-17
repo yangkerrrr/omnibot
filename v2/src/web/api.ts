@@ -8,6 +8,7 @@ import { endGiveaway } from '../bot/community.js';
 const sessions = new Map<string, { guild: string; expires: number }>();
 const categories = () => db.prepare('SELECT * FROM categories ORDER BY name').all();
 const commandNames = ['new','panel','ticket','warn','kick','ban','unban','case','timeout','level','leaderboard','birthday','confess','giveaway'];
+const ticketCommandNames = ['ticket:claim','ticket:takeover','ticket:close','ticket:transcript','ticket:link-launcher','ticket:launcher'];
 function authorize(req: Request, res: Response) {
   const token = (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
   const session = sessions.get(token);
@@ -73,7 +74,7 @@ export function registerPortal(app: Express) {
         tickets: db.prepare('SELECT t.*,c.name category_name FROM tickets t LEFT JOIN categories c ON c.id=t.category_id ORDER BY created_at DESC LIMIT 100').all(),
         categories: categories(),
         settings: Object.fromEntries((db.prepare('SELECT key,value FROM settings').all() as any[]).map(x=>[x.key,x.value])),
-        community, commands: commandNames.map(name=>({name,enabled:!(JSON.parse(settingValue('disabled_commands','[]')) as string[]).includes(name)})),
+        community, commands: [...commandNames,...ticketCommandNames].map(name=>({name,enabled:!(JSON.parse(settingValue('disabled_commands','[]')) as string[]).includes(name)})),
         server: { ...server.guild, connected: client.isReady(), bot_user: client.user?.tag || null },
         channels: server.channels, channel_categories: server.channel_categories, roles: server.roles
       });
@@ -127,7 +128,7 @@ export function registerPortal(app: Express) {
     if(!Number.isInteger(minXp)||!Number.isInteger(maxXp)||minXp<0||maxXp<minXp||maxXp>1000)return res.status(400).json({error:'Level XP range must be whole numbers from 0 to 1000, with maximum at least minimum.'});
     if(patch.level_cooldown_seconds!==undefined&&(!Number.isInteger(Number(patch.level_cooldown_seconds))||Number(patch.level_cooldown_seconds)<5||Number(patch.level_cooldown_seconds)>3600))return res.status(400).json({error:'Level cooldown must be between 5 and 3600 seconds.'});
     if(patch.max_open_per_user!==undefined&&(!Number.isInteger(Number(patch.max_open_per_user))||Number(patch.max_open_per_user)<1||Number(patch.max_open_per_user)>25))return res.status(400).json({error:'Maximum open tickets must be from 1 to 25.'});
-    if(patch.disabled_commands!==undefined){try{const disabled=JSON.parse(String(patch.disabled_commands));if(!Array.isArray(disabled)||disabled.some((name:string)=>!commandNames.includes(name)&&!['ticket:claim','ticket:takeover','ticket:close','ticket:transcript'].includes(name)))throw Error();}catch{return res.status(400).json({error:'Unknown or invalid command selection.'});}}
+    if(patch.disabled_commands!==undefined){try{const disabled=JSON.parse(String(patch.disabled_commands));if(!Array.isArray(disabled)||disabled.some((name:string)=>!commandNames.includes(name)&&!ticketCommandNames.includes(name)))throw Error();}catch{return res.status(400).json({error:'Unknown or invalid command selection.'});}}
     for(const [k,v] of Object.entries(req.body||{})){
       if(!['panel_channel_id','log_channel_id','max_open_per_user','ai_enabled','ai_system_prompt','groq_model','welcome_channel_id','autorole_ids','filter_words','filter_patterns','confession_channel_id','birthday_channel_id','level_enabled','level_xp_min','level_xp_max','level_cooldown_seconds','level_channel_id','disabled_commands'].includes(k))continue;
       if(k==='filter_patterns'){

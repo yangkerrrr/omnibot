@@ -8,6 +8,6 @@ import { registerLauncherSupportApi } from './bot/launcher-support.js';
 const app=express();app.use(express.json({limit:'1mb'}));app.use(express.static('public'));registerPortal(app);
 registerLauncherSupportApi(app);
 app.get('/health',(_,res)=>res.json({ok:true,service:'omnibot'}));
-const server=createServer(app);const port=Number(process.env.PORT||3000);server.listen(port,()=>console.log(`OmniBot portal listening on ${port}`));
+const server=createServer(app);const host=process.env.HOST||'0.0.0.0';const port=Number(process.env.PORT||3000);server.listen(port,host,()=>console.log(`OmniBot portal listening on ${host}:${port}`));
 await startBot();process.on('SIGINT',()=>{server.close();db.close();process.exit(0)});
 

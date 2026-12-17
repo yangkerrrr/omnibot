@@ -45,6 +45,7 @@
 - Expanded the dashboard with live command toggles, channel and role selectors, phrase tags and regex filters, level configuration/edits, giveaway creation/ending, recent cases/activity, and live server status.
 - Implemented the dashboard controls for the full registered slash-command set, including previously missing ban/unban handling; added current-account Groq model selection after the configured default was rejected by the account.
 - TypeScript and Vite production build pass after these changes. Restarted the connected bot; portal API reports bot ready, 49 available text channels, 23 roles, command controls, and community metrics.
+- Switched Groq to the smaller `openai/gpt-oss-20b` model after the user asked for a lower-cost option. Confirmed the configured Groq account can list and generate a response with this model. The portal displays it as the default; account free-tier limits remain subject to Groq quota.
 - TypeScript and portal production builds pass after the branding/community update. Earlier local runtime checks confirmed the portal starts with the Discord bot disabled when no token is configured and the health, portal, and access-code login routes return successfully.
 
 ## Remaining

@@ -10,7 +10,7 @@ services:
       PORT: 3000
       DATABASE_PATH: /app/data/omnibot.sqlite
     ports:
-      - "127.0.0.1:3001:3000"
+      - "0.0.0.0:3001:3000"
     volumes:
       - ./data:/app/data
     init: true

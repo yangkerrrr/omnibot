@@ -33,12 +33,11 @@
 - Reworked OmniBot SVG icon, transparent emblem, light-surface emblem, wordmark, combined lockup, and banner. The new mark keeps the original dotted diamond, globe grid, and crossed orbits in Bloob's charcoal/white/mint palette.
 - Bot runtime with configurable categories, private tickets, modal intake, DM intake, staff claim/close/transcript, Groq first response, routine moderation cases, filtering, welcome/auto roles, giveaways, levels, birthdays, and confessions.
 - Custom portal with ticket inbox, category and automation settings, community configuration, Components V2 message builder, and import/export.
-- Prepared files for the existing repo's `v2` branch.
-- TypeScript and portal production builds pass. Portal starts with the Discord bot disabled when no token is configured; health, portal, and access-code login routes returned 200/valid session in local runtime checks.
+- Pushed the branding and community-suite update to the existing repository's `v2` branch. Updated draft PR #1 and attached it in Codex review.
+- TypeScript and portal production builds pass after the branding/community update. Earlier local runtime checks confirmed the portal starts with the Discord bot disabled when no token is configured and the health, portal, and access-code login routes return successfully.
 
 ## Remaining
 - Expand ticket feature parity with context-menu creation, transfers/moves, and inactivity automation.
-- Verify the updated Discord features and preview the final branding/portal.
-- Update the existing v2 branch and its draft review with the rebrand and community features.
+- Verify the updated Discord features and preview the final branding/portal in the running app.
 - Ticket context menus, transfer/move, and inactivity automation remain missing. Full production deployment still requires a configured Discord app, rotated secrets, persistent hosting, and stronger multi-user portal auth.
 

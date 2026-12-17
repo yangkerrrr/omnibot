@@ -43,12 +43,11 @@
 - Expanded the Groq system context with the applicant handbook's diagnose-first flow, verification/connection examples, and clear escalation boundaries.
 - Added serialized AI takeover turns with transcript persistence, dashboard and staff-command takeover/hand-back controls, and staff claim priority.
 - Expanded the dashboard with live command toggles, channel and role selectors, phrase tags and regex filters, level configuration/edits, giveaway creation/ending, recent cases/activity, and live server status.
-- TypeScript and Vite production build pass after these changes.
-- Restarted the updated build with the connected Discord app. Portal API confirms the bot is ready and supplies live guild channels, roles, command controls, and community data to the expanded dashboard.
+- Implemented the dashboard controls for the full registered slash-command set, including previously missing ban/unban handling; added current-account Groq model selection after the configured default was rejected by the account.
+- TypeScript and Vite production build pass after these changes. Restarted the connected bot; portal API reports bot ready, 49 available text channels, 23 roles, command controls, and community metrics.
 - TypeScript and portal production builds pass after the branding/community update. Earlier local runtime checks confirmed the portal starts with the Discord bot disabled when no token is configured and the health, portal, and access-code login routes return successfully.
 
 ## Remaining
 - Expand ticket feature parity with context-menu creation, transfers/moves, and inactivity automation.
 - Run an end-to-end live Discord review of AI takeover, command toggles, channel selectors, regex moderation, levels, and giveaway management.
 - Ticket context menus, transfer/move, and inactivity automation remain missing. The assistant-to-Discord gateway goal still needs separate design and implementation. Full production deployment still requires persistent hosting and stronger multi-user portal auth.
-

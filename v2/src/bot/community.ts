@@ -41,14 +41,23 @@ export function setupCommunityHandlers(client:Client){
   try{
    const disabled=JSON.parse(setting('disabled_commands')?.value||'[]') as string[];
    if(disabled.includes(i.commandName))return i.reply({content:'This command is currently disabled by server staff.',ephemeral:true});
-   if(['warn','kick','timeout'].includes(i.commandName)){
+   if(['warn','kick','timeout','ban'].includes(i.commandName)){
     const target=i.options.getUser('user',true),reason=i.options.getString('reason',true).slice(0,500),action=i.commandName;
     if(action==='kick'){const member=await i.guild!.members.fetch(target.id);if(!member.kickable)throw Error('I cannot kick that member. Check my role position and permissions.');await member.kick(reason);}
     if(action==='timeout'){const member=await i.guild!.members.fetch(target.id);if(!member.moderatable)throw Error('I cannot timeout that member. Check my role position and permissions.');await member.timeout(i.options.getInteger('minutes',true)*60_000,reason);}
+    if(action==='ban'){const member=await i.guild!.members.fetch(target.id);if(!member.bannable)throw Error('I cannot ban that member. Check my role position and permissions.');await member.ban({reason});}
     const row=db.prepare('INSERT INTO moderation_cases(guild_id,user_id,moderator_id,action,reason,created_at) VALUES (?,?,?,?,?,?)').run(i.guildId,target.id,i.user.id,action,reason,Date.now());
     audit(`moderation.${action}`,i.user.id,`case=${row.lastInsertRowid}; user=${target.id}`);
     await logToServer(client,i.guildId,new EmbedBuilder().setColor(0x303038).setTitle(`${action.toUpperCase()} · Case ${row.lastInsertRowid}`).setDescription(`Member: <@${target.id}>\nModerator: <@${i.user.id}>\nReason: ${reason}`).setTimestamp());
     return i.reply({content:`Saved **${action}** case #${row.lastInsertRowid} for ${target.tag}.`,ephemeral:true});
+   }
+   if(i.commandName==='unban'){
+    const userId=i.options.getString('user_id',true).trim(),reason=i.options.getString('reason',true).slice(0,500);
+    await i.guild!.bans.remove(userId,reason);
+    const row=db.prepare('INSERT INTO moderation_cases(guild_id,user_id,moderator_id,action,reason,created_at) VALUES (?,?,?,?,?,?)').run(i.guildId,userId,i.user.id,'unban',reason,Date.now());
+    audit('moderation.unban',i.user.id,`case=${row.lastInsertRowid}; user=${userId}`);
+    await logToServer(client,i.guildId,new EmbedBuilder().setColor(0x303038).setTitle(`UNBAN · Case ${row.lastInsertRowid}`).setDescription(`Member: <@${userId}>\nModerator: <@${i.user.id}>\nReason: ${reason}`).setTimestamp());
+    return i.reply({content:`Saved **unban** case #${row.lastInsertRowid} for <@${userId}>.`,ephemeral:true});
    }
    if(i.commandName==='case'){
     const id=i.options.getInteger('case_id',true),row=db.prepare('SELECT * FROM moderation_cases WHERE id=? AND guild_id=?').get(id,i.guildId) as any;
@@ -125,4 +134,3 @@ export async function runCommunitySweep(client:Client){
   setSetting('birthday_last_date',today);
  }
 }
-

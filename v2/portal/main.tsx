@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Activity, Archive, ArrowDownToLine, Bell, BookOpen, Boxes, Check, ChevronDown, CircleHelp, Clock3, Command, ExternalLink, FileText, Filter, Gift, LayoutDashboard, LogOut, Plus, RefreshCw, Search, Settings, Shield, SlidersHorizontal, Sparkles, Ticket, Users, Workflow, X } from 'lucide-react';
+import { Activity, Archive, ArrowDownToLine, Bell, BookOpen, Boxes, Check, ChevronDown, CircleHelp, Clock3, Command, ExternalLink, FileText, Filter, Gift, Inbox, LayoutDashboard, LogOut, Plus, RefreshCw, Search, Settings, Shield, SlidersHorizontal, Sparkles, Ticket, Users, Workflow, X } from 'lucide-react';
 import './style.css';
 
 type Channel={id:string;name:string;parent_id?:string};

@@ -118,7 +118,7 @@ async function runAiTurn(ticketId:string,mode:'idle-followup'|'takeover') {
     const currentTicket=db.prepare("SELECT * FROM tickets WHERE id=? AND status='open'").get(ticketId) as any;
     if(!currentTicket||currentTicket.claimed_by||(mode==='takeover'&&!currentTicket.ai_takeover)||(mode==='idle-followup'&&currentTicket.ai_takeover))return;
     const recent=(db.prepare('SELECT id,author_id,author_name,content,is_staff FROM transcript_messages WHERE ticket_id=? ORDER BY created_at DESC,id DESC LIMIT 30').all(ticket.id) as any[]).reverse();
-    if(recent.at(-1)?.is_staff)return;
+    if(recent.at(-1)?.is_staff&&mode==='idle-followup')return;
     const latestId=recent.at(-1)?.id;
     const conversation=JSON.stringify(recent.map(row=>({speaker:row.author_id===client.user?.id?'OmniBot':row.is_staff?'Staff':'Member',name:row.author_name,text:row.content})));
     const result=await groq.chat.completions.create({
@@ -147,9 +147,10 @@ export async function startAiTakeover(ticketId:string,actor='portal') {
   if(setting('ai_enabled')?.value==='false')throw new Error('AI responses are paused in dashboard automation settings.');
   const ticket=db.prepare("SELECT * FROM tickets WHERE id=? AND status='open'").get(ticketId) as any;
   if(!ticket)throw new Error('Open ticket not found.');
-  if(ticket.claimed_by)throw new Error('A staff member owns this ticket. Have them hand it back before starting AI takeover.');
-  db.prepare('UPDATE tickets SET ai_takeover=1 WHERE id=?').run(ticket.id);
-  db.prepare('INSERT INTO audit_log(action,actor_id,detail,created_at) VALUES (?,?,?,?)').run('ticket.ai_takeover.start',actor,`ticket=${ticket.id}`,Date.now());
+  db.prepare('UPDATE tickets SET ai_takeover=1,claimed_by=NULL WHERE id=?').run(ticket.id);
+  db.prepare('INSERT INTO audit_log(action,actor_id,detail,created_at) VALUES (?,?,?,?)').run('ticket.ai_takeover.start',actor,`ticket=${ticket.id}; previous_claim=${ticket.claimed_by||'none'}`,Date.now());
+  const channel=await client.channels.fetch(ticket.channel_id).catch(()=>null);
+  if(channel?.isTextBased()&&'send'in channel)await channel.send('✨ OmniBot is taking over support for now. Staff can claim the ticket at any time to take back control.');
   void enqueueAiTurn(ticket.id,'takeover');
 }
 export async function stopAiTakeover(ticketId:string,actor='portal') {
@@ -220,7 +221,7 @@ client.on(Events.InteractionCreate,async interaction=>{
     }
   } catch(error:any) {
     console.error('Discord interaction failure',error);
-    if('isRepliable' in interaction && interaction.isRepliable() && !interaction.replied && !interaction.deferred)await interaction.reply({content:'Something went wrong. Please try again or contact staff.',flags:MessageFlags.Ephemeral});
+    if('isRepliable' in interaction && interaction.isRepliable() && !interaction.replied && !interaction.deferred)await interaction.reply({content:error instanceof Error?error.message:'Something went wrong. Please contact staff.',flags:MessageFlags.Ephemeral});
   }
 });
 

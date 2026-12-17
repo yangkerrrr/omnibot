@@ -48,6 +48,7 @@
 - Switched Groq to the smaller `openai/gpt-oss-20b` model after the user asked for a lower-cost option. Confirmed the configured Groq account can list and generate a response with this model. The portal displays it as the default; account free-tier limits remain subject to Groq quota.
 - Fixed the dashboard render crash reported by the user: the empty-ticket state referenced an unimported `Inbox` icon. Rebuilt and restarted; the portal health check, Discord connection, and authenticated dashboard data endpoint pass.
 - On request, restarted OmniBot and corrected startup ordering so slash-command sync waits for Discord READY. Verified 14 guild commands and `/ticket takeover`, `/ticket claim`, `/ticket close`, and `/ticket transcript` are registered; portal health passes.
+- Diagnosed the reported `/ticket takeover` failure: the command refused tickets that had a staff claimant, and the AI turn guard also stopped when staff was the last author. Forced takeover now transfers assignment to OmniBot, records the previous claimant, announces the handoff in the ticket, and permits an immediate AI response after a staff turn. Rebuilt and restarted; portal and registered command checks pass.
 - TypeScript and portal production builds pass after the branding/community update. Earlier local runtime checks confirmed the portal starts with the Discord bot disabled when no token is configured and the health, portal, and access-code login routes return successfully.
 
 ## Remaining

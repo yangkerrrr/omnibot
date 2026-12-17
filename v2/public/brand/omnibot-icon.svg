@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="title desc">
+<title id="title">OmniBot globe emblem</title><desc id="desc">A detailed globe crossed by two glowing orbital paths inside a dotted diamond, reworked in Bloob’s restrained charcoal and mint palette.</desc>
+<defs>
+ <radialGradient id="bg" cx="28%" cy="18%" r="90%"><stop stop-color="#222228"/><stop offset=".58" stop-color="#111114"/><stop offset="1" stop-color="#09090b"/></radialGradient>
+ <radialGradient id="glass" cx="32%" cy="22%" r="95%"><stop stop-color="#2a2a31" stop-opacity=".65"/><stop offset=".72" stop-color="#16161a" stop-opacity=".24"/><stop offset="1" stop-color="#0a0a0c" stop-opacity=".1"/></radialGradient>
+ <linearGradient id="orbitMint" x1=".08" y1=".88" x2=".9" y2=".1"><stop stop-color="#2ed3a0"/><stop offset=".38" stop-color="#9cebd1"/><stop offset=".67" stop-color="#e6e7ed"/><stop offset="1" stop-color="#2ed3a0"/></linearGradient>
+ <linearGradient id="orbitSoft" x1=".12" y1=".08" x2=".88" y2=".92"><stop stop-color="#b4b4bf"/><stop offset=".52" stop-color="#ececf1"/><stop offset="1" stop-color="#2ed3a0"/></linearGradient>
+ <filter id="bloom" x="-35%" y="-35%" width="170%" height="170%"><feGaussianBlur stdDeviation="7" result="blur"/><feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+ <filter id="sheen" x="-25%" y="-25%" width="150%" height="150%"><feGaussianBlur stdDeviation="2.4" result="blur"/><feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+ <pattern id="grain" width="26" height="26" patternUnits="userSpaceOnUse"><circle cx="3" cy="4" r=".65" fill="#fff" opacity=".17"/><circle cx="19" cy="15" r=".5" fill="#2ed3a0" opacity=".2"/></pattern>
+ <clipPath id="disc"><circle cx="256" cy="256" r="143"/></clipPath>
+</defs>
+<rect x="12" y="12" width="488" height="488" rx="146" fill="url(#bg)" stroke="#ffffff" stroke-opacity=".12" stroke-width="2"/>
+<rect x="12" y="12" width="488" height="488" rx="146" fill="url(#grain)" opacity=".62"/>
+<path d="M256 37 475 256 256 475 37 256Z" fill="none" stroke="#ececf1" stroke-opacity=".55" stroke-width="8" stroke-linecap="round" stroke-dasharray="1 22"/>
+<circle cx="256" cy="256" r="151" fill="url(#glass)" stroke="#ececf1" stroke-opacity=".78" stroke-width="10"/>
+<g clip-path="url(#disc)" fill="none" stroke="#ececf1" stroke-linecap="round">
+ <path d="M256 103C167 145 167 367 256 409M256 103C345 145 345 367 256 409M256 105V407" stroke-width="9" stroke-opacity=".58"/>
+ <path d="M108 204C174 239 338 239 404 204M108 308C174 273 338 273 404 308" stroke-width="8" stroke-opacity=".48"/>
+ <path d="M117 162C181 193 331 193 395 162M117 350C181 319 331 319 395 350" stroke-width="3" stroke-opacity=".26"/>
+ <circle cx="256" cy="256" r="141" stroke="#fff" stroke-opacity=".1" stroke-width="2"/>
+</g>
+<path d="M108 153C176 62 342 420 407 354" fill="none" stroke="url(#orbitMint)" stroke-width="25" stroke-linecap="round" opacity=".25" filter="url(#bloom)"/>
+<path d="M108 153C176 62 342 420 407 354" fill="none" stroke="url(#orbitMint)" stroke-width="13" stroke-linecap="round" filter="url(#sheen)"/>
+<path d="M105 354C172 438 339 77 407 153" fill="none" stroke="url(#orbitSoft)" stroke-width="18" stroke-linecap="round" opacity=".18" filter="url(#bloom)"/>
+<path d="M105 354C172 438 339 77 407 153" fill="none" stroke="url(#orbitSoft)" stroke-width="8" stroke-linecap="round" opacity=".92"/>
+<circle cx="108" cy="153" r="7" fill="#2ed3a0" filter="url(#sheen)"/><circle cx="407" cy="153" r="6" fill="#ececf1"/>
+</svg>
+

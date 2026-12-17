@@ -6,6 +6,9 @@
 - Build a custom Bloob-inspired web console for ticket and bot operations.
 - Target Bloob’s community suite while omitting music and features the user considers complex; prioritize ticketing, message building, moderation, safety, and community operations.
 - Add Groq follow-up after 30 minutes without staff attention.
+- Ground AI support replies in the WE Create SMP Staff Handbook, with staff-controlled turn-ordered AI takeover and hand-back.
+- Make bot commands, tag/regex filters, level progression, and giveaway management configurable through the dashboard.
+- Use Discord channel pickers in the dashboard and expand the portal into a live ticket and community operations console.
 - Make OmniBot a controlled gateway for assistant-mediated interaction with the We Create SMP Discord server, subject to explicit permissions and action boundaries.
 - Redesign the brand in SVG, including a banner, wordmark, combined mark, and icon.
 - Keep this log current with goals, decisions, completed work, and remaining work.
@@ -37,10 +40,15 @@
 - Pushed the branding and community-suite update to the existing repository's `v2` branch. Updated draft PR #1 and attached it in Codex review.
 - Added the new Discord gateway objective at the user's request; design and implementation remain outstanding.
 - Restarted locally from the supplied environment file without printing its values. The first Discord login was rejected because the application's privileged `Message Content` and `Server Members` intents were disabled. After the user enabled both intents, the bot restarted successfully and is online; portal health and access-code login checks pass.
+- Expanded the Groq system context with the applicant handbook's diagnose-first flow, verification/connection examples, and clear escalation boundaries.
+- Added serialized AI takeover turns with transcript persistence, dashboard and staff-command takeover/hand-back controls, and staff claim priority.
+- Expanded the dashboard with live command toggles, channel and role selectors, phrase tags and regex filters, level configuration/edits, giveaway creation/ending, recent cases/activity, and live server status.
+- TypeScript and Vite production build pass after these changes.
+- Restarted the updated build with the connected Discord app. Portal API confirms the bot is ready and supplies live guild channels, roles, command controls, and community data to the expanded dashboard.
 - TypeScript and portal production builds pass after the branding/community update. Earlier local runtime checks confirmed the portal starts with the Discord bot disabled when no token is configured and the health, portal, and access-code login routes return successfully.
 
 ## Remaining
 - Expand ticket feature parity with context-menu creation, transfers/moves, and inactivity automation.
-- Verify the updated Discord features and preview the final branding/portal in the running app.
-- Ticket context menus, transfer/move, and inactivity automation remain missing. Full production deployment still requires a configured Discord app, rotated secrets, persistent hosting, and stronger multi-user portal auth.
+- Run an end-to-end live Discord review of AI takeover, command toggles, channel selectors, regex moderation, levels, and giveaway management.
+- Ticket context menus, transfer/move, and inactivity automation remain missing. The assistant-to-Discord gateway goal still needs separate design and implementation. Full production deployment still requires persistent hosting and stronger multi-user portal auth.
 

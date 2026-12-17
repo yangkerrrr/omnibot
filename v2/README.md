@@ -34,6 +34,10 @@ Do not reuse credentials that were previously posted in chat; revoke those value
 
 Keep the SQLite database file on persistent storage. Use a reverse proxy with HTTPS. `PORTAL_ACCESS_CODE` is a single-operator access gate for this early release; use a private network/VPN until role-aware Discord OAuth is added. The initial implementation supports a single configured guild. Category role IDs are Discord IDs.
 
+### Docker Compose
+
+This branch includes a Docker image and Compose service. Copy `.env.example` to `.env` and set the Discord and Groq credentials plus a strong `PORTAL_ACCESS_CODE`, then run `docker compose up -d --build`. SQLite persists in `./data`. By default the portal binds to `127.0.0.1:3001` on the host, so put it behind an authenticated HTTPS reverse proxy or access it through SSH forwarding; do not expose it directly to the internet. Use `docker compose logs -f omnibot` to inspect startup and `curl http://127.0.0.1:3001/health` to check health.
+
 ## Research references
 
 - We Create SMP modpack overview: https://www.curseforge.com/minecraft/modpacks/we-create-smp

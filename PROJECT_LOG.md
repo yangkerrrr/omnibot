@@ -6,6 +6,7 @@
 - Build a custom Bloob-inspired web console for ticket and bot operations.
 - Target Bloob’s community suite while omitting music and features the user considers complex; prioritize ticketing, message building, moderation, safety, and community operations.
 - Add Groq follow-up after 30 minutes without staff attention.
+- Make OmniBot a controlled gateway for assistant-mediated interaction with the We Create SMP Discord server, subject to explicit permissions and action boundaries.
 - Redesign the brand in SVG, including a banner, wordmark, combined mark, and icon.
 - Keep this log current with goals, decisions, completed work, and remaining work.
 
@@ -34,6 +35,7 @@
 - Bot runtime with configurable categories, private tickets, modal intake, DM intake, staff claim/close/transcript, Groq first response, routine moderation cases, filtering, welcome/auto roles, giveaways, levels, birthdays, and confessions.
 - Custom portal with ticket inbox, category and automation settings, community configuration, Components V2 message builder, and import/export.
 - Pushed the branding and community-suite update to the existing repository's `v2` branch. Updated draft PR #1 and attached it in Codex review.
+- Added the new Discord gateway objective at the user's request; design and implementation remain outstanding.
 - TypeScript and portal production builds pass after the branding/community update. Earlier local runtime checks confirmed the portal starts with the Discord bot disabled when no token is configured and the health, portal, and access-code login routes return successfully.
 
 ## Remaining

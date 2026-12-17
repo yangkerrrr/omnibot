@@ -36,7 +36,7 @@
 - Custom portal with ticket inbox, category and automation settings, community configuration, Components V2 message builder, and import/export.
 - Pushed the branding and community-suite update to the existing repository's `v2` branch. Updated draft PR #1 and attached it in Codex review.
 - Added the new Discord gateway objective at the user's request; design and implementation remain outstanding.
-- Restarted the local portal from the supplied environment file without printing its values. The Discord login was rejected because the application's privileged `Message Content` and `Server Members` intents are not enabled; the portal remains running locally with the bot disabled until they are enabled.
+- Restarted locally from the supplied environment file without printing its values. The first Discord login was rejected because the application's privileged `Message Content` and `Server Members` intents were disabled. After the user enabled both intents, the bot restarted successfully and is online; portal health and access-code login checks pass.
 - TypeScript and portal production builds pass after the branding/community update. Earlier local runtime checks confirmed the portal starts with the Discord bot disabled when no token is configured and the health, portal, and access-code login routes return successfully.
 
 ## Remaining

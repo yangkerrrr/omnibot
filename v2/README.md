@@ -11,6 +11,7 @@ OmniBot v2 is the ticketing and support console for the rebooted We Create SMP D
 - Transcript copies and audit entries, category configuration, settings, a Components V2 message builder, and JSON import/export in the custom portal.
 - Groq first response after 30 minutes if staff have not claimed or replied since the member's latest message.
 - Handbook-grounded diagnose-first troubleshooting, with immediate staff-triggered AI takeover and turn-ordered replies until staff claims the ticket.
+- AI responses read the full chronological ticket-channel history; oversized older sections are summarized while recent turns remain intact. Staff messages alone do not end takeover.
 - Community features: routine moderation cases, word filtering, welcome messages, auto roles, giveaways, levels, birthdays, and anonymous confessions.
 - Dashboard controls for every slash command, channel and role dropdowns, tagged phrase/regex filters, level settings and edits, and giveaway creation/ending.
 - Original-inspired SVG emblem, wordmark, combined mark, light-surface emblem, and banner in `public/brand/`.

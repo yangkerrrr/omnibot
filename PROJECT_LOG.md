@@ -7,6 +7,7 @@
 - Target Bloob’s community suite while omitting music and features the user considers complex; prioritize ticketing, message building, moderation, safety, and community operations.
 - Add Groq follow-up after 30 minutes without staff attention.
 - Ground AI support replies in the WE Create SMP Staff Handbook, with staff-controlled turn-ordered AI takeover and hand-back.
+- Give ticket AI access to the full earlier conversation, with older context summarized when it exceeds the model window.
 - Make bot commands, tag/regex filters, level progression, and giveaway management configurable through the dashboard.
 - Use Discord channel pickers in the dashboard and expand the portal into a live ticket and community operations console.
 - Make OmniBot a controlled gateway for assistant-mediated interaction with the We Create SMP Discord server, subject to explicit permissions and action boundaries.
@@ -49,6 +50,7 @@
 - Fixed the dashboard render crash reported by the user: the empty-ticket state referenced an unimported `Inbox` icon. Rebuilt and restarted; the portal health check, Discord connection, and authenticated dashboard data endpoint pass.
 - On request, restarted OmniBot and corrected startup ordering so slash-command sync waits for Discord READY. Verified 14 guild commands and `/ticket takeover`, `/ticket claim`, `/ticket close`, and `/ticket transcript` are registered; portal health passes.
 - Diagnosed the reported `/ticket takeover` failure: the command refused tickets that had a staff claimant, and the AI turn guard also stopped when staff was the last author. Forced takeover now transfers assignment to OmniBot, records the previous claimant, announces the handoff in the ticket, and permits an immediate AI response after a staff turn. Rebuilt and restarted; portal and registered command checks pass.
+- AI replies now load all paginated Discord ticket messages, preserve chronological order, and summarize older sections only when needed for context limits. Ordinary staff messages no longer release AI takeover; only an explicit claim action does. Build passes and the restarted bot is online.
 - TypeScript and portal production builds pass after the branding/community update. Earlier local runtime checks confirmed the portal starts with the Discord bot disabled when no token is configured and the health, portal, and access-code login routes return successfully.
 
 ## Remaining

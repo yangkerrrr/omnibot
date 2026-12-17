@@ -21,7 +21,7 @@ The user wants Bloob’s community suite and Discord Tickets-style support. They
 ## Implemented
 
 - SQLite-backed categories and ticket state; `/new`, channel-picker `/panel`, DM intake, topic/questions, private channel creation, staff claim/close/transcript actions, transcript logs, custom portal, and Groq first response after 30 minutes without a staff reply/claim.
-- Handbook-grounded diagnose-first AI responses, staff-triggered immediate AI takeover, ordered per-ticket response queue, transcript persistence, and staff claim/hand-back control.
+- Handbook-grounded diagnose-first AI responses using the full paginated ticket conversation (with summaries for oversized older context), staff-triggered immediate AI takeover, ordered per-ticket response queue, transcript persistence, and explicit staff claim/hand-back control. Staff replies alone do not release takeover.
 - Components V2 ticket panel and ticket opening message.
 - Portal category, ticket queue, automation, settings, and JSON export/import views.
 - Components V2 message builder with optional link button.

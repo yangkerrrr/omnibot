@@ -116,11 +116,12 @@ async function fullTicketHistory(channel:TextChannel,ticket:any,category:any){
   const entries=fetched.map(message=>({
     id:message.id,
     at:new Date(message.createdTimestamp).toISOString(),
-    speaker:message.author.id===client.user?.id?'OmniBot':knownStaff.get(message.author.id)||isStaff(message.member as GuildMember|undefined,category)?'Staff':message.author.id===ticket.creator_id?'Member':'Participant',
+    speaker:message.author.id===client.user?.id?'OmniBot':message.author.id===ticket.creator_id?'Member':knownStaff.get(message.author.id)??isStaff(message.member as GuildMember|undefined,category)?'Staff':'Participant',
     name:message.author.tag||message.author.username,
     text:[message.content||'',...([...message.attachments.values()] as any[]).map(file=>`[attachment: ${file.name||'file'}]`)].filter(Boolean).join(' ')
   }));
   const latest=entries.at(-1);
+  const latestConversationEntry=[...entries].reverse().find(entry=>!(entry.speaker==='OmniBot'&&entry.text.includes('is taking over support for now')));
   const recent=entries.slice(-40),older=entries.slice(0,-40);
   let olderContext='';
   const serializedOlder=JSON.stringify(older);
@@ -140,9 +141,9 @@ async function fullTicketHistory(channel:TextChannel,ticket:any,category:any){
     }
     olderContext=JSON.stringify({earlier_history_summaries:summaries,most_recent_messages:recent});
   }
-  if(olderContext&&!recent.length)return {latest,conversation:olderContext};
+  if(olderContext&&!recent.length)return {latest,latestSpeaker:latestConversationEntry?.speaker,conversation:olderContext};
   const conversation=JSON.stringify({earlier_messages:olderContext||'No earlier messages.',most_recent_messages:recent});
-  return {latest,conversation};
+  return {latest,latestSpeaker:latestConversationEntry?.speaker,conversation};
 }
 async function runAiTurn(ticketId:string,mode:'idle-followup'|'takeover') {
   if(!groq||setting('ai_enabled')?.value==='false')throw new Error('Groq AI responses are disabled or not configured.');
@@ -162,6 +163,7 @@ async function runAiTurn(ticketId:string,mode:'idle-followup'|'takeover') {
     const category=db.prepare('SELECT * FROM categories WHERE id=?').get(ticket.category_id) as any;
     const history=await fullTicketHistory(channel as TextChannel,ticket,category);
     if(history.latest?.speaker==='Staff'&&mode==='idle-followup')return;
+    if(history.latestSpeaker==='OmniBot'&&mode==='takeover')return;
     const latestId=history.latest?.id;
     const result=await groq.chat.completions.create({
       model:setting('groq_model')?.value||process.env.GROQ_MODEL||'openai/gpt-oss-20b',
@@ -289,7 +291,7 @@ client.on(Events.MessageCreate,async(message:Message)=>{
     return;
   }
   const category=db.prepare('SELECT * FROM categories WHERE id=?').get(ticket.category_id) as any;
-  const staff=isStaff(message.member as GuildMember|undefined,category),now=message.createdTimestamp;
+  const staff=message.author.id!==ticket.creator_id&&isStaff(message.member as GuildMember|undefined,category),now=message.createdTimestamp;
   db.prepare('INSERT INTO transcript_messages(ticket_id,author_id,author_name,content,created_at,is_staff) VALUES (?,?,?,?,?,?)').run(ticket.id,message.author.id,message.author.tag,message.content,now,staff?1:0);
   if(staff){
     db.prepare('UPDATE tickets SET last_staff_message_at=? WHERE id=?').run(now,ticket.id);

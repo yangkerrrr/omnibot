@@ -17,11 +17,14 @@ The user wants Bloob’s community suite and Discord Tickets-style support. They
 - Personal account status/profile automation. Discord bot accounts cannot safely implement user-account status changes; do not use self-bot behavior.
 - Family/economy systems, full server backup/restore, complex voice management, advanced anti-nuke/anti-raid automation.
 
-## Implemented in this first review slice
+## Implemented
 
 - SQLite-backed categories and ticket state; `/new`, `/panel`, DM intake, topic/questions, private channel creation, staff claim/close/transcript actions, transcript logs, custom portal, and Groq first response after 30 minutes without a staff reply/claim.
 - Components V2 ticket panel and ticket opening message.
 - Portal category, ticket queue, automation, settings, and JSON export/import views.
+- Components V2 message builder with optional link button.
+- Routine `/warn`, `/kick`, `/timeout`, `/ban`, `/unban`, and `/case` commands with moderation case history.
+- Configurable word filter with logging, join welcome messages and auto roles, giveaways, levels, birthdays, and anonymous confessions.
 
-Remaining items in the in-scope list are not implemented yet.
+Ticket administration still lacks some Discord Tickets parity (context-menu entry points, ticket transfer/move controls, and inactivity automation). Personal status automation and the complex modules listed above remain deferred.
 

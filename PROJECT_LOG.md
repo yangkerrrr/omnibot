@@ -24,20 +24,21 @@
 ## Decisions
 - Keep v2 isolated in its own directory and branch because the existing repo has a separate moderation app.
 - Use a custom console and Components V2 ticket messages, not the original default dashboard or default embed-based ticket panel.
+- User asked for Bloob-wide functionality with music and complicated systems deferred. The current target includes ticketing, a Components V2 message builder, routine moderation, basic filtering/logging, welcome/auto roles, giveaways, levels, birthdays, and confessions. Defer personal status automation, family/economy, backup/restore, complex voice, and advanced server security.
 - Keep tokens/keys outside the repository.
 
 ## Completed
 - Initial scope/research and workspace logging.
 - Confirmed Bloob feature categories and design tokens from its official homepage/search endpoint.
-- New OmniBot SVG emblem, wordmark, banner, and combined lockup.
-- Initial bot runtime with configurable categories, private tickets, modal intake, DM intake, staff assignment/close, transcripts, and Groq sweep, and Discord Components V2 ticket/panel components.
-- Initial custom portal with ticket inbox, categories, automation and settings views, and JSON export/import APIs.
+- Reworked OmniBot SVG icon, transparent emblem, light-surface emblem, wordmark, combined lockup, and banner. The new mark keeps the original dotted diamond, globe grid, and crossed orbits in Bloob's charcoal/white/mint palette.
+- Bot runtime with configurable categories, private tickets, modal intake, DM intake, staff claim/close/transcript, Groq first response, routine moderation cases, filtering, welcome/auto roles, giveaways, levels, birthdays, and confessions.
+- Custom portal with ticket inbox, category and automation settings, community configuration, Components V2 message builder, and import/export.
 - Prepared files for the existing repo's `v2` branch.
 - TypeScript and portal production builds pass. Portal starts with the Discord bot disabled when no token is configured; health, portal, and access-code login routes returned 200/valid session in local runtime checks.
 
 ## Remaining
-- Implement the user-selected lower-complexity Bloob community modules and expand ticket feature parity beyond this first working slice.
-- Review UI and bot flows; verify critical feature behavior.
-- Commit and push branch `v2`, then open and attach a draft review in Codex.
-- Current v2 branch is a working ticketing and portal foundation, not full Bloob parity yet. Full production readiness still requires configured Discord app, rotated secrets, persistent hosting, and stronger multi-user portal auth.
+- Expand ticket feature parity with context-menu creation, transfers/moves, and inactivity automation.
+- Verify the updated Discord features and preview the final branding/portal.
+- Update the existing v2 branch and its draft review with the rebrand and community features.
+- Ticket context menus, transfer/move, and inactivity automation remain missing. Full production deployment still requires a configured Discord app, rotated secrets, persistent hosting, and stronger multi-user portal auth.
 

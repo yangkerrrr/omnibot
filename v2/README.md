@@ -8,9 +8,10 @@ OmniBot v2 is the ticketing and support console for the rebooted We Create SMP D
 - Ticket creation from a Components V2 panel, `/new`, and member DMs.
 - Optional intake topic and up to five category questions.
 - Staff claim, close, and transcript controls.
-- Transcript copies and audit entries, category configuration, and JSON import/export in the custom portal.
+- Transcript copies and audit entries, category configuration, settings, a Components V2 message builder, and JSON import/export in the custom portal.
 - Groq first response after 30 minutes if staff have not claimed or replied since the member's latest message.
-- Original SVG emblem, wordmark, combined mark, and banner in `public/brand/`.
+- Community features: routine moderation cases, word filtering, welcome messages, auto roles, giveaways, levels, birthdays, and anonymous confessions.
+- Original-inspired SVG emblem, wordmark, combined mark, light-surface emblem, and banner in `public/brand/`.
 
 This uses Discord Tickets as a feature reference. The upstream bot is GPL-3.0, but OmniBot v2 is implemented as an independent runtime and does not copy its source. Feature reference: https://github.com/discord-tickets/bot.
 
@@ -32,5 +33,5 @@ Keep the SQLite database file on persistent storage. Use a reverse proxy with HT
 
 - We Create SMP modpack overview: https://www.curseforge.com/minecraft/modpacks/we-create-smp
 - Ticket concepts and creation flow: https://discordtickets.app/features/
-- Bloob reference requested: https://bloob.lol/ (not reachable through the research browser during implementation; visual direction was derived from the supplied SVG references and the request's dark, game-like UI cue.)
+- Bloob reference: https://bloob.lol/; researched feature families include a Components V2 builder, moderation, filters, logs, tickets, autoroles, birthdays/confessions, giveaways, and levels. Music and more complex systems are deferred per the requested scope.
 

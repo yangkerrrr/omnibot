@@ -4,10 +4,11 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { db, setSetting } from '../bot/db.js';
 import { client, publishPanel, startAiTakeover, stopAiTakeover, refreshRegisteredCommands } from '../bot/discord.js';
 import { endGiveaway } from '../bot/community.js';
+import { minecraftKeys, minecraftOverview, validateMinecraft } from '../bot/minecraft.js';
 
 const sessions = new Map<string, { guild: string; expires: number }>();
 const categories = () => db.prepare('SELECT * FROM categories ORDER BY name').all();
-const commandNames = ['new','panel','ticket','warn','kick','ban','unban','case','timeout','level','leaderboard','birthday','confess','giveaway'];
+const commandNames = ['new','panel','ticket','minecraft','warn','kick','ban','unban','case','timeout','level','leaderboard','birthday','confess','giveaway'];
 const ticketCommandNames = ['ticket:claim','ticket:takeover','ticket:close','ticket:transcript','ticket:link-launcher','ticket:launcher'];
 function authorize(req: Request, res: Response) {
   const token = (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
@@ -73,6 +74,7 @@ export function registerPortal(app: Express) {
         },
         tickets: db.prepare('SELECT t.*,c.name category_name FROM tickets t LEFT JOIN categories c ON c.id=t.category_id ORDER BY created_at DESC LIMIT 100').all(),
         categories: categories(),
+        minecraft: minecraftOverview(client),
         settings: Object.fromEntries((db.prepare('SELECT key,value FROM settings').all() as any[]).map(x=>[x.key,x.value])),
         community, commands: [...commandNames,...ticketCommandNames].map(name=>({name,enabled:!(JSON.parse(settingValue('disabled_commands','[]')) as string[]).includes(name)})),
         server: { ...server.guild, connected: client.isReady(), bot_user: client.user?.tag || null },
@@ -124,13 +126,17 @@ export function registerPortal(app: Express) {
   app.delete('/api/categories/:id',(req,res)=>{if(!authorize(req,res))return;db.prepare('UPDATE categories SET enabled=0 WHERE id=?').run(req.params.id);res.json({ok:true});});
   app.patch('/api/settings',async(req,res)=>{
     if(!authorize(req,res))return;
+    if(minecraftKeys.some(key=>Object.hasOwn(req.body||{},key) && String(req.body[key])!==settingValue(key,''))){
+      const problem=validateMinecraft(await fetchGuild() || undefined,req.body);
+      if(problem)return res.status(400).json({error:problem});
+    }
     const patch=req.body||{},minXp=Number(patch.level_xp_min??settingValue('level_xp_min','10')),maxXp=Number(patch.level_xp_max??settingValue('level_xp_max','20'));
     if(!Number.isInteger(minXp)||!Number.isInteger(maxXp)||minXp<0||maxXp<minXp||maxXp>1000)return res.status(400).json({error:'Level XP range must be whole numbers from 0 to 1000, with maximum at least minimum.'});
     if(patch.level_cooldown_seconds!==undefined&&(!Number.isInteger(Number(patch.level_cooldown_seconds))||Number(patch.level_cooldown_seconds)<5||Number(patch.level_cooldown_seconds)>3600))return res.status(400).json({error:'Level cooldown must be between 5 and 3600 seconds.'});
     if(patch.max_open_per_user!==undefined&&(!Number.isInteger(Number(patch.max_open_per_user))||Number(patch.max_open_per_user)<1||Number(patch.max_open_per_user)>25))return res.status(400).json({error:'Maximum open tickets must be from 1 to 25.'});
     if(patch.disabled_commands!==undefined){try{const disabled=JSON.parse(String(patch.disabled_commands));if(!Array.isArray(disabled)||disabled.some((name:string)=>!commandNames.includes(name)&&!ticketCommandNames.includes(name)))throw Error();}catch{return res.status(400).json({error:'Unknown or invalid command selection.'});}}
     for(const [k,v] of Object.entries(req.body||{})){
-      if(!['panel_channel_id','log_channel_id','max_open_per_user','ai_enabled','ai_system_prompt','groq_model','welcome_channel_id','autorole_ids','filter_words','filter_patterns','confession_channel_id','birthday_channel_id','level_enabled','level_xp_min','level_xp_max','level_cooldown_seconds','level_channel_id','disabled_commands'].includes(k))continue;
+      if(![...minecraftKeys,'panel_channel_id','log_channel_id','max_open_per_user','ai_enabled','ai_system_prompt','groq_model','welcome_channel_id','autorole_ids','filter_words','filter_patterns','confession_channel_id','birthday_channel_id','level_enabled','level_xp_min','level_xp_max','level_cooldown_seconds','level_channel_id','disabled_commands'].includes(k))continue;
       if(k==='filter_patterns'){
         try{const patterns=JSON.parse(String(v));if(!Array.isArray(patterns)||patterns.length>40)throw Error();for(const pattern of patterns){const source=String(pattern);if(source.length>200||/\([^)]*[+*][^)]*\)\s*(?:[+*]|\{)/.test(source)||/(?:\.\*|\.\+){2}/.test(source))throw Error();new RegExp(source,'i');}}
         catch{return res.status(400).json({error:'Each regex filter must be valid JavaScript regular expression syntax.'});}

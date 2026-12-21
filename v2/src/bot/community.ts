@@ -1,6 +1,7 @@
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, Client, EmbedBuilder, Events, PermissionFlagsBits, SlashCommandBuilder, MessageFlags } from 'discord.js';
 import { randomUUID, randomInt } from 'node:crypto';
 import { db, setting, setSetting } from './db.js';
+import { relayMinecraftMessage } from './minecraft.js';
 
 export const communityCommands = [
   new SlashCommandBuilder().setName('warn').setDescription('Record a member warning').addUserOption(o=>o.setName('user').setDescription('Member').setRequired(true)).addStringOption(o=>o.setName('reason').setDescription('Reason').setRequired(true)).setDefaultMemberPermissions(PermissionFlagsBits.ModerateMembers),
@@ -37,7 +38,7 @@ export async function endGiveaway(client:Client,id:string,actor='system'){
 }
 export function setupCommunityHandlers(client:Client){
  client.on(Events.InteractionCreate,async i=>{
-  if(!i.isChatInputCommand()||!i.guildId)return;
+  if(!i.isChatInputCommand()||!i.guildId||i.commandName==='minecraft')return;
   try{
    const disabled=JSON.parse(setting('disabled_commands')?.value||'[]') as string[];
    if(disabled.includes(i.commandName))return i.reply({content:'This command is currently disabled by server staff.',ephemeral:true});
@@ -107,6 +108,10 @@ export function setupCommunityHandlers(client:Client){
  });
  client.on(Events.MessageCreate,async message=>{
   if(message.author.bot||!message.guild)return;
+  if(message.channelId===setting('mc_console_channel_id')?.value){
+   relayMinecraftMessage(message);
+   return;
+  }
   const ticket=db.prepare("SELECT id FROM tickets WHERE channel_id=? AND status='open'").get(message.channelId);if(ticket)return;
   const filter=JSON.parse(setting('filter_words')?.value||'[]') as string[],text=message.content.toLowerCase(),term=filter.find(word=>word&&text.includes(String(word).toLowerCase()));
   const patterns=JSON.parse(setting('filter_patterns')?.value||'[]') as string[];
@@ -115,6 +120,7 @@ export function setupCommunityHandlers(client:Client){
    await message.delete().catch(()=>undefined);audit('filter.delete',client.user?.id||'system',`guild=${message.guild.id}; user=${message.author.id}; rule=${term?'tag':'regex'}`);
    await logToServer(client,message.guild.id,new EmbedBuilder().setColor(0x303038).setTitle('Filtered message removed').setDescription(`Member: <@${message.author.id}>\nChannel: <#${message.channelId}>\nMatched a configured term.`));return;
   }
+  relayMinecraftMessage(message);
   if(setting('level_enabled')?.value==='false')return;
   const now=Date.now(),old=db.prepare('SELECT xp,level,last_message_at FROM member_levels WHERE guild_id=? AND user_id=?').get(message.guild.id,message.author.id) as any;
   const cooldown=Math.max(5,Number(setting('level_cooldown_seconds')?.value||60))*1000;

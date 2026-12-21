@@ -1,0 +1,29 @@
+.mc-page .mc-server {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) auto auto;
+  gap: 32px;
+  align-items: center;
+  padding: 22px 24px;
+  margin-bottom: 14px;
+  background: radial-gradient(ellipse at top left,#12312a65,transparent 68%),#111114;
+}
+.mc-server .eyebrow { display:flex; align-items:center; gap:8px; text-transform:uppercase }
+.mc-server h3 { font-size:18px; margin:10px 0 5px; overflow-wrap:anywhere }
+.mc-server strong { font-size:18px; margin-left:8px }
+.mc-page .panel-head svg,.mc-server svg { color:#2ed3a0 }
+.mc-server small,.mc-page .field small,.mc-page .switch-row small { display:block; color:#a9a9b4; font-size:11px; line-height:1.6; margin-top:4px }
+.mc-page .field { font-size:12px; margin:18px 0 }
+.mc-page .field select { margin-top:8px }
+.mc-page .switch-row { gap:12px }
+.mc-page .switch-row input { flex:none }
+.mc-page .switch-row input:disabled { opacity:.4; cursor:default }
+.mc-page .switch-row b { font-size:12px }
+.mc-help { border-top:1px solid #ffffff12; margin-top:20px; padding-top:18px; color:#acacb7; font-size:12px; line-height:1.8 }
+.mc-help b { color:#ececf1 }
+.mc-help p { margin:6px 0 }
+.mc-help code { background:#2ed3a010; color:#79e4c4; border-radius:5px; padding:3px 5px; font-size:11px }
+.mc-warning { color:#ffc784; font-size:12px }
+@media (max-width: 740px) {
+  .mc-page .mc-server { grid-template-columns:1fr 1fr; gap:16px; padding:17px }
+  .mc-server>div:first-child { grid-column:1/-1 }
+}

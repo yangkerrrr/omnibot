@@ -7,6 +7,7 @@ import {
 import Groq from 'groq-sdk';
 import { randomUUID } from 'node:crypto';
 import { db, setting } from './db.js';
+import { minecraftCommand, minecraftInteraction } from './minecraft.js';
 import { communityCommands, setupCommunityHandlers, runCommunitySweep } from './community.js';
 import { SUPPORT_HANDBOOK_CONTEXT } from './support-context.js';
 import { createLauncherPairCode, launcherToolDefinitions, performLauncherTool, requestLauncherAction } from './launcher-support.js';
@@ -97,6 +98,7 @@ function ticketCommand(disabled: string[]) {
 function registeredCommands() {
   const disabled = disabledCommands();
   const core: any[] = [
+    minecraftCommand,
     new SlashCommandBuilder().setName('new').setDescription('Open an OmniBot support ticket'),
     new SlashCommandBuilder().setName('panel').setDescription('Post the OmniBot support panel').addChannelOption(option=>option.setName('channel').setDescription('Channel where the panel should appear').addChannelTypes(ChannelType.GuildText,ChannelType.GuildAnnouncement).setRequired(true))
   ].filter(command=>!disabled.includes(command.name)).map(command=>command.toJSON());
@@ -244,6 +246,7 @@ client.on(Events.InteractionCreate,async interaction=>{
     if(interaction.isChatInputCommand()){
       const disabled=disabledCommands();
       if(disabled.includes(interaction.commandName))return interaction.reply({content:'This command is currently disabled by server staff.',flags:MessageFlags.Ephemeral});
+      if(interaction.commandName==='minecraft')return await minecraftInteraction(interaction);
       if(interaction.commandName==='new'){
         const available=categories();if(!available.length)return interaction.reply({content:'No ticket routes are configured yet.',flags:MessageFlags.Ephemeral});
         if(available.length===1)return beginCreate(interaction,available[0]);

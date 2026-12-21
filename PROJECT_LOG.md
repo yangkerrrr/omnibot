@@ -1,6 +1,7 @@
 # OmniBot project log
 
 ## Total objectives
+- Connect the WE Create SMP dedicated NeoForge 1.21.1 server to OmniBot for account pairing, chat, player count and MOTD rotation, and a private Discord log and command channel.
 - Research the rebooted We Create SMP context and shape OmniBot's support flows.
 - Add a Discord support bot with Components V2 interactions and ticket features guided by Discord Tickets.
 - Build a custom Bloob-inspired web console for ticket and bot operations.
@@ -61,6 +62,12 @@
 - Ticket context menus, transfer/move, and inactivity automation remain missing. The assistant-to-Discord gateway goal still needs separate design and implementation. Full production deployment still requires persistent hosting and stronger multi-user portal auth.
 
 ## Latest update
+- The [GitHub mod build](https://github.com/yangkerrrr/OmniBot-Hook/actions/runs/50939838194) passed and published its JAR and checksum. Repeated the Docker test over a public HTTPS tunnel with the shared network removed. The hook reconnected after restarting the isolated bot and repeated the read-only command, log and status checks. Removed the temporary tunnel and test deployment. Production requires a stable HTTPS bot endpoint and a shared bridge key.
+- Created the [dedicated NeoForge mod repository](https://github.com/yangkerrrr/OmniBot-Hook) and GitHub workflow for a Java 21 JAR and checksum. Added the bot and portal build workflow on v2.
+- Added single-use Discord pairing, linked chat, 15-second player count/MOTD rotation and a dedicated private console. Discord restricts command requests to administrators or the selected role. Minecraft decides which command names may run.
+- Created a private Minecraft console channel under the Discord staff category. The Minecraft dashboard page configures the chat, console, operator role, command access and presence.
+- Verified pairing, permissions, chat forwarding, command parsing and duplicate suppression with simulated inputs in Docker. A separate isolated bot connected to the Ubuntu dev Minecraft container and received real command output for `!list`, the matching log line and both status values.
+- Matched the server hook to WCSMP's NeoForge 21.1.227 and Java 21 setup. Use the server's authenticated player UUID, and keep the game connection separate from launcher and Discord credentials.
 - Added a staff-only `/ticket launcher` action for linked tickets. Assigned staff can request the same launcher functions the support AI can: list instances, retrieve an installed mod list, share the latest scrubbed log, and request a per-instance memory change.
 - Requests are announced in the ticket, require player approval in WCSMP Launcher → Settings → Support, and post the returned result back into the ticket. Staff action and outcome are added to the audit log.
 - Added `/ticket launcher` and `/ticket link-launcher` enablement toggles to the custom dashboard command controls.

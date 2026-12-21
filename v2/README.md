@@ -16,6 +16,7 @@ OmniBot v2 is the ticketing and support console for the rebooted We Create SMP D
 - Assigned ticket staff can use `/ticket launcher` to request the same linked-launcher diagnostics and memory changes available to the AI. The ticket creator must approve every request in Launcher Settings → Support; results return in the ticket.
 - Community features: routine moderation cases, word filtering, welcome messages, auto roles, giveaways, levels, birthdays, and anonymous confessions.
 - Dashboard controls for every slash command, channel and role dropdowns, tagged phrase/regex filters, level settings and edits, and giveaway creation/ending.
+- Minecraft account linking, two-way chat, player count and MOTD rotation, and a private log channel with staff console commands.
 - Original-inspired SVG emblem, wordmark, combined mark, light-surface emblem, and banner in `public/brand/`.
 
 This uses Discord Tickets as a feature reference. The upstream bot is GPL-3.0, but OmniBot v2 is implemented as an independent runtime and does not copy its source. Feature reference: https://github.com/discord-tickets/bot.
@@ -33,6 +34,26 @@ Use the **Commands** page to enable or disable slash commands; changes refresh t
 For launcher support, deploy this API behind HTTPS and enter its base URL in **WCSMP Launcher → Settings → Support**. In an open ticket, its creator runs `/ticket link-launcher` and enters the one-time code in that launcher panel. The launcher credential is separate from Discord and YingID sessions. Every launcher read, mclo.gs upload, and memory change requires approval on that paired device. A closed ticket invalidates the pairing.
 
 Do not reuse credentials that were previously posted in chat; revoke those values and set newly rotated credentials in `.env` or your hosting provider's secret manager. `.env` is ignored by Git.
+
+## Minecraft server bridge
+
+Install [OmniBot Hook for NeoForge 1.21.1](https://github.com/yangkerrrr/OmniBot-Hook) on the dedicated server. Clients need no additional mod. Each bot instance serves one Minecraft server and one Discord guild.
+
+1. Generate a random bridge key with `openssl rand -hex 32`. Set the same `OMNIBOT_MC_KEY` on the bot and the game server. Keep this key outside Git and use different keys for development and production.
+2. Give the game server a reachable `OMNIBOT_MC_URL` such as `https://bot.example.org`. The mod initiates every request. When moving the Minecraft server to another provider, carry over these two values. No Minecraft IP, inbound management port or RCON configuration is required.
+3. Forward HTTPS POST requests to `/api/minecraft/sync` on the bot, including the Authorization header. Bypass caching, redirects and browser challenges on this route. Only this one route needs external access. A permanent domain is preferable to a temporary tunnel address. On the same computer use `http://127.0.0.1:3000` or the published Compose port. On a shared Docker network use `http://omnibot:3000` and set `docker=true` in the hook properties.
+4. Start the bot and server. Open **Minecraft** in the dashboard. Select a chat channel and a separate private console channel. Hide the console from @everyone, grant the bot permission to view, send and read history, and restrict access to trusted staff. Enable **Allow ! commands** for administrators and optionally designate one operator role. Give that role access in Discord too.
+5. Check that the dashboard shows the MOTD and player count. In the private channel, `!list` requests the current player list. For example, `!give yangk copper_ingot 2` runs Minecraft's give command with server permissions. The server checks the command name against the `commands` list in `config/omnibot-hook.properties`. The bot records the actor, message ID and command name. It never retries a command after a lost response.
+
+Players run `/omnilink` in game and enter the private code with `/minecraft link` in Discord within five minutes. The code works once. Use `/minecraft status` to view the link and `/minecraft unlink` to remove it. Linked members can reply from the Discord chat channel. The dashboard's **Commands** tab toggles `/minecraft`. The private console is controlled separately.
+
+The bot rotates between the player count and MOTD every 15 seconds. If the bridge loses contact, it stops accepting commands. A new session can take over after 15 seconds. Live logs begin at the end of `logs/latest.log`. The hook filters common sensitive values, and log bursts may be shortened to fit Discord. Full history stays on the game server.
+
+## Build and test
+
+The [v2 workflow](https://github.com/yangkerrrr/omnibot/actions/workflows/omnibot-v2.yml) builds the portal and bot, runs the bridge tests and uploads an archive. Extract the archive, run `npm ci --omit=dev`, configure the environment and use `npm start`. The mod has its own [JAR workflow](https://github.com/yangkerrrr/OmniBot-Hook/actions/workflows/build.yml).
+
+After `npm run build`, run `node --test test/minecraft.mjs` for an isolated protocol test. For an integration run, set `OMNIBOT_DEV_HOOK=1` and a disposable `OMNIBOT_MC_KEY` on the test process, then start the same test and point the dev hook at its port 3000. It uses a simulated Discord client and an in-memory database. The live check sends only `!list`, looks for its log entry, and waits for both status values.
 
 ## Deployment notes
 

@@ -3,6 +3,9 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import express from 'express';
 import { ChannelType, PermissionFlagsBits, MessageFlags } from 'discord.js';
 
@@ -15,7 +18,7 @@ process.env.DATABASE_PATH = ':memory:';
 process.env.DISCORD_GUILD_ID = guildId;
 if (!dev) process.env.OMNIBOT_MC_KEY = randomBytes(32).toString('hex');
 const {db, setSetting} = await import('../dist/bot/db.js');
-const {registerMinecraft, minecraftInteraction, minecraftOverview, relayMinecraftMessage, validateMinecraft} =
+const {minecraftCommand, registerMinecraft, minecraftInteraction, minecraftOverview, relayMinecraftMessage, validateMinecraft} =
   await import('../dist/bot/minecraft.js');
 const messages = [], activities = [];
 const everyone = {id: guildId};
@@ -43,10 +46,10 @@ function message(id, text, overrides={}) {
     ...overrides
   };
 }
-async function interaction(action, code, user=actor) {
+async function interaction(user=actor) {
   return minecraftInteraction({
     inGuild:()=>true, guildId, user:{id:user},
-    options:{getSubcommand:()=>action, getString:()=>code},
+    options:{getSubcommand:()=>'status'},
     reply: async data=>{assert.equal(data.flags,MessageFlags.Ephemeral);return data.content;}
   });
 }
@@ -100,14 +103,21 @@ test('OmniBot Minecraft bridge', {timeout:dev?235000:15000}, async t=>{
   assert.equal(initial.chat,true);
   assert.equal(minecraftOverview(client).status.motd,'WE Create SMP');
   assert.equal((await post({session:randomUUID()})).status,409);
-  const code=initial.jobs[0].text;
-  assert.match(code,/^[A-F0-9]{10}$/);
-  assert.match(await interaction('link',code),/Linked to/);
-  assert.match(await interaction('status'),/yangk/);
-  assert.match(await interaction('link',code,'another'),/expired/);
-  const second=await (await post({events:[packet]})).json();
-  assert.match(await interaction('link',second.jobs[0].text,'another'),/already linked/);
-
+  assert.deepEqual(initial.jobs,[]);
+  assert.deepEqual(minecraftCommand.toJSON().options.map(o=>o.name),['status']);
+  const dir=mkdtempSync(join(tmpdir(),'yingid-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  process.env.YINGID_LINKS_PATH=join(dir,'links.json');
+  const sync=(players,updated=Date.now())=>writeFileSync(process.env.YINGID_LINKS_PATH,JSON.stringify({players,updated}));
+  assert.match(await interaction(),/unavailable/);
+  sync({[actor]:'yangk'},Date.now()-160000);
+  assert.match(await interaction(),/unavailable/);
+  sync({[actor]:'yangk',[roleId]:'YangK'});
+  assert.match(await interaction(),/unavailable/);
+  sync({[actor]:'yangk'});
+  assert.match(await interaction(),/yangk/);
+  assert.match(await interaction(roleId),/No Minecraft/);
+  assert.equal(minecraftOverview(client).linked,1);
   const member={permissions:{has:()=>false},roles:{cache:new Map()}};
   relayMinecraftMessage(message('100000000000000007','!give yangk copper_ingot 2',{member}));
   relayMinecraftMessage(message('100000000000000008','!list',{webhookId:'webhook'}));
@@ -128,7 +138,10 @@ test('OmniBot Minecraft bridge', {timeout:dev?235000:15000}, async t=>{
   assert.equal(chat[0].kind,'chat');
   assert.equal(chat[0].name,'yangk');
   await waitFor(()=>messages.some(m=>m.id===chatId && m.username==='yangk' && m.content==='hello @everyone' && !m.allowedMentions.parse.length),4500,'Chat was not forwarded');
-  assert.match(await interaction('unlink'),/unlinked/);
+  sync({[actor]:'newName'});
+  assert.match(await interaction(),/newName/);
+  sync({});
+  assert.match(await interaction(),/No Minecraft/);
   assert.equal(minecraftOverview(client).linked,0);
   setSetting('mc_commands','false');
   relayMinecraftMessage(message('100000000000000012','!list'));

@@ -1,4 +1,5 @@
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { timingSafeEqual } from 'node:crypto';
+import { yingPlayers } from './yingid.js';
 import type { Express } from 'express';
 import {
   ActivityType, ChannelType, MessageFlags, PermissionFlagsBits, SlashCommandBuilder, escapeMarkdown,
@@ -8,11 +9,8 @@ import { db, setting } from './db.js';
 import { postChat } from './minecraft-chat.js';
 
 export const minecraftCommand = new SlashCommandBuilder().setName('minecraft')
-  .setDescription('Link your WE Create SMP character to Discord')
-  .addSubcommand(sub => sub.setName('link').setDescription('Enter the private code from /omnilink in Minecraft')
-    .addStringOption(o => o.setName('code').setDescription('10-character code').setRequired(true).setMinLength(10).setMaxLength(10)))
-  .addSubcommand(sub => sub.setName('status').setDescription('Check which Minecraft character is linked'))
-  .addSubcommand(sub => sub.setName('unlink').setDescription('Remove your Minecraft link'));
+  .setDescription('Check your WE Create SMP character')
+  .addSubcommand(sub => sub.setName('status').setDescription('Check your YingID character'));
 
 const guildId = () => process.env.DISCORD_GUILD_ID || '';
 const key = Buffer.from(process.env.OMNIBOT_MC_KEY?.trim() || '');
@@ -20,44 +18,22 @@ const configured = /^[\w-]{32,128}$/.test(key.toString());
 const value = (name: string) => setting(name)?.value || '';
 const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
 const playerName = /^\w{1,16}$/;
-const pairings = new Map<string, { uuid: string; name: string; expires: number }>();
-const attempts = new Map<string, { count: number; until: number }>();
 const noPings = { parse: [], repliedUser: false };
 function audit(action: string, actor: string, detail: string) {
   db.prepare('INSERT INTO audit_log(action,actor_id,detail,created_at) VALUES (?,?,?,?)')
     .run('minecraft.' + action, actor, detail, Date.now());
 }
 
-function linked(user: string) {
-  return db.prepare('SELECT uuid,name FROM minecraft_links WHERE guild_id=? AND discord_id=?')
-    .get(guildId(), user) as {uuid: string; name: string} | undefined;
-}
+const unavailable = 'YingID sync is unavailable. Please try again shortly.';
+const missing = 'No Minecraft character found. Sign in to YingID with this Discord account and allow a minute for sync.';
 
 export async function minecraftInteraction(i: ChatInputCommandInteraction) {
   const reply = (content: string) => i.reply({ content, flags: MessageFlags.Ephemeral });
   if (!i.inGuild() || i.guildId !== guildId()) return reply('Use this command in WE Create SMP.');
-  const user = i.user.id, action = i.options.getSubcommand(), current = linked(user);
-  if (action === 'status') return reply(current ? `Linked to **${escapeMarkdown(current.name)}**.` : 'Run /omnilink in Minecraft to get a private code.');
-  if (action === 'unlink') {
-    if (!current) return reply('You have no linked character.');
-    db.prepare('DELETE FROM minecraft_links WHERE guild_id=? AND discord_id=?').run(guildId(), user);
-    audit('unlink', user, current.uuid);
-    return reply('Your Minecraft account has been unlinked.');
-  }
-  if (current) return reply('Use /minecraft unlink before linking another character.');
-  const now = Date.now();
-  let limit = attempts.get(user);
-  if (!limit || limit.until <= now) attempts.set(user, limit = { count: 0, until: now + 60_000 });
-  if (++limit.count > 5) return reply('Please wait a minute before trying another code.');
-  const code = i.options.getString('code', true).trim().toUpperCase();
-  const match = pairings.get(code);
-  if (!match || match.expires <= now) return reply('Invalid or expired code. Run /omnilink in Minecraft for a new one.');
-  pairings.delete(code);
-  const added = db.prepare('INSERT OR IGNORE INTO minecraft_links(guild_id,discord_id,uuid,name,linked_at) VALUES (?,?,?,?,?)')
-    .run(guildId(), user, match.uuid, match.name, now);
-  if (!added.changes) return reply('This character is already linked. Unlink it from the original Discord account first.');
-  audit('link', user, match.uuid);
-  return reply(`Linked to **${escapeMarkdown(match.name)}**. Use /minecraft unlink to disconnect.`);
+  const players = yingPlayers();
+  if (!players) return reply(unavailable);
+  const name = players.get(i.user.id);
+  return reply(name ? `Your YingID character is **${escapeMarkdown(name)}**.` : missing);
 }
 
 type Event = { kind: string; id: string; name: string; text: string };
@@ -100,7 +76,7 @@ export function minecraftOverview(client: Client) {
   return {
     configured, connected: online(), lastSync, status: online() ? status : null,
     consoleReady: !!consoleChannel(guild), chatReady: !!chatChannel(guild),
-    linked: (db.prepare('SELECT count(*) AS n FROM minecraft_links WHERE guild_id=?').get(guildId()) as {n:number}).n
+    linked: yingPlayers()?.size ?? null
   };
 }
 
@@ -139,9 +115,10 @@ async function discordInput(m: Message) {
       return m.reply({ content: 'Use one command per message, e.g. !give yangk copper_ingot 2', allowedMentions: noPings });
     job = { kind: 'command', id: m.id, name: m.author.id, text: text.slice(1) };
   } else if (m.channelId === chatChannel(m.guild)?.id && !/^[!/]/.test(text)) {
-    const link = linked(m.author.id);
-    if (!link) return m.reply({ content: 'Run /omnilink in Minecraft, then /minecraft link here to relay chat.', allowedMentions: noPings });
-    job = { kind: 'chat', id: m.id, name: link.name, text: clean(m.cleanContent).slice(0, 512) };
+    const players = yingPlayers();
+    const name = players?.get(m.author.id);
+    if (!name) return m.reply({ content: players ? missing : unavailable, allowedMentions: noPings });
+    job = { kind: 'chat', id: m.id, name, text: clean(m.cleanContent).slice(0, 512) };
   } else return;
   seen.set(m.id, Date.now() + 60_000);
   if (!online() || jobs.length >= 40 || Date.now() - m.createdTimestamp > 10_000) {
@@ -174,12 +151,7 @@ function receive(guild: Guild | undefined, events: Event[], lines: unknown[]) {
   }
   for (const e of events) {
     if (!e || typeof e.id !== 'string' || typeof e.text !== 'string' || typeof e.name !== 'string') continue;
-    if (e.kind === 'link' && uuid.test(e.id) && playerName.test(e.name)) {
-      for (const [code, p] of pairings) if (p.uuid === e.id) pairings.delete(code);
-      const code = randomBytes(5).toString('hex').toUpperCase();
-      pairings.set(code, { uuid: e.id, name: e.name, expires: Date.now() + 300_000 });
-      out.push({ kind: 'code', id: e.id, name: '', text: code });
-    } else if (e.kind === 'chat' && relay && playerName.test(e.name)) {
+    if (e.kind === 'chat' && relay && playerName.test(e.name)) {
       const content=escapeMarkdown(clean(e.text).slice(0,512));
       if(chat.length>=120)chat.shift();
       if(content)chat.push({name:e.name,content});
@@ -237,7 +209,6 @@ export function registerMinecraft(app: Express, client: Client) {
     if (online() && session !== body.session) return res.sendStatus(409);
     if (session !== body.session) {
       jobs.length = 0;
-      pairings.clear();
       session = body.session;
     }
     lastSync = Date.now();
@@ -249,8 +220,6 @@ export function registerMinecraft(app: Express, client: Client) {
   setInterval(() => {
     const now = Date.now();
     const guild = client.guilds.cache.get(guildId());
-    for (const [id, p] of pairings) if (p.expires <= now) pairings.delete(id);
-    for (const [id, a] of attempts) if (a.until <= now) attempts.delete(id);
     for (const [id, expires] of seen) if (expires <= now) seen.delete(id);
     for (const [id, request] of pending) if (request.expires <= now) {
       audit('timeout', request.actor, 'message=' + id);

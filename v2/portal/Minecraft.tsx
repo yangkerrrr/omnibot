@@ -3,7 +3,7 @@ import { Check, MessagesSquare, Terminal, Users, Radio } from 'lucide-react';
 import './minecraft.css';
 
 export type MinecraftState = {
-  configured: boolean; connected: boolean; lastSync: number; linked: number;
+  configured: boolean; connected: boolean; lastSync: number; linked: number | null;
   status: { online: number; max: number; motd: string } | null;
   consoleReady: boolean; chatReady: boolean;
 };
@@ -37,7 +37,7 @@ export function MinecraftPage({bridge, channels, roles, settings, save}: Props) 
           : bridge.lastSync ? 'Last update ' + new Date(bridge.lastSync).toLocaleTimeString() : 'Start the dedicated server with the OmniBot hook installed.'}</small>
       </div>
       <div><Users size={16}/><strong>{bridge.status ? bridge.status.online + ' / ' + bridge.status.max : '—'}</strong><small>Players online</small></div>
-      <div><MessagesSquare size={16}/><strong>{bridge.linked}</strong><small>Linked accounts</small></div>
+      <div><MessagesSquare size={16}/><strong>{bridge.linked ?? 'Offline'}</strong><small>YingID accounts</small></div>
     </section>
     <div className="community-grid">
       <section className="panel">
@@ -53,9 +53,8 @@ export function MinecraftPage({bridge, channels, roles, settings, save}: Props) 
         <label className="switch-row"><span><b>Rotate bot status</b><small>Alternate player count and the server MOTD every 15 seconds.</small></span>
           <input type="checkbox" checked={get('mc_presence')!=='false'} onChange={e=>edit('mc_presence',String(e.target.checked))}/>
         </label>
-        <div className="mc-help"><b>Link a character</b>
-          <p>Run <code>/omnilink</code> in Minecraft. Enter the private code in Discord with <code>/minecraft link</code> within five minutes.</p>
-          <p>Use <code>/minecraft status</code> to check the link or <code>/minecraft unlink</code> to remove it.</p>
+        <div className="mc-help"><b>Automatic YingID linking</b>
+          <p>Sign in to YingID with Discord. Your Minecraft name syncs within a minute. Check it privately with <code>/minecraft status</code>.</p>
         </div>
       </section>
       <section className="panel">

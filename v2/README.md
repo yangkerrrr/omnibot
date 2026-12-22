@@ -47,7 +47,15 @@ Install [OmniBot Hook for NeoForge 1.21.1](https://github.com/yangkerrrr/OmniBot
 4. Start the bot and server. Open **Minecraft** in the dashboard. Select a chat channel and a separate private console channel. Hide the console from @everyone, grant the bot permission to view, send and read history, and restrict access to trusted staff. Enable **Allow ! commands** for administrators and optionally designate one operator role. Give that role access in Discord too.
 5. Check that the dashboard shows the MOTD and player count. In the private channel, `!list` requests the current player list. For example, `!give yangk copper_ingot 2` runs Minecraft's give command with server permissions. The server checks the command name against the `commands` list in `config/omnibot-hook.properties`. The bot records the actor, message ID and command name. It never retries a command after a lost response.
 
-Players run `/omnilink` in game and enter the private code with `/minecraft link` in Discord within five minutes. The code works once. Use `/minecraft status` to view the link and `/minecraft unlink` to remove it. Linked members can reply from the Discord chat channel. The dashboard's **Commands** tab toggles `/minecraft`. The private console is controlled separately.
+YingID links automatically. Use the same Discord account to sign in and check the character privately with `/minecraft status`. Only matched users can relay Discord chat. Console permissions are separate.
+
+On the Keycloak Docker host, install `scripts/yingid-links.py` as a root-owned file in `/usr/local/libexec`. Schedule the following in /etc/cron.d with the correct container, bot data owner and private directory for your installation.
+
+```cron
+* * * * * root /usr/bin/python3 -I /usr/local/libexec/yingid-links.py yingid-wcsmp-identity-db-1 ang /home/ang/omnibot/data
+```
+
+The exporter assumes the enabled yingid realm user's username is the Minecraft name. It reads the Discord provider user ID, excludes ambiguous matches and publishes only IDs and names in a private file. OmniBot reads `yingid-links.json` beside its database or at `YINGID_LINKS_PATH`. Snapshots expire after 150 seconds. Keep this file private. The Minecraft host needs no Keycloak access.
 
 The bot rotates between the player count and MOTD every 15 seconds. If the bridge loses contact, it stops accepting commands. A new session can take over after 15 seconds. Live logs begin at the end of `logs/latest.log`. The hook filters common sensitive values, and log bursts may be shortened to fit Discord. Full history stays on the game server.
 

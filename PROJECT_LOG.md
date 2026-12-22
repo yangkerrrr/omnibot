@@ -1,7 +1,7 @@
 # OmniBot project log
 
 ## Total objectives
-- Connect the WE Create SMP dedicated NeoForge 1.21.1 server to OmniBot for account pairing, chat, player count and MOTD rotation, and a private Discord log and command channel.
+- Connect the WE Create SMP dedicated NeoForge 1.21.1 server to OmniBot for automatic YingID association, chat, player count and MOTD rotation, and a private Discord log and command channel.
 - Research the rebooted We Create SMP context and shape OmniBot's support flows.
 - Add a Discord support bot with Components V2 interactions and ticket features guided by Discord Tickets.
 - Build a custom Bloob-inspired web console for ticket and bot operations.
@@ -74,3 +74,7 @@
 - Added a staff-only `/ticket launcher` action for linked tickets. Assigned staff can request the same launcher functions the support AI can: list instances, retrieve an installed mod list, share the latest scrubbed log, and request a per-instance memory change.
 - Requests are announced in the ticket, require player approval in WCSMP Launcher → Settings → Support, and post the returned result back into the ticket. Staff action and outcome are added to the audit log.
 - Added `/ticket launcher` and `/ticket link-launcher` enablement toggles to the custom dashboard command controls.
+
+## Automatic YingID association
+- Verified Discord federation IDs against all three current YingID Minecraft profiles. Replace manual pairing with a short-lived read-only mapping and test on the dev server.
+- Deployed Hook 1.1.0 to the empty Docker dev server and updated live OmniBot. Confirmed scheduled sync, private status for all four current accounts, Discord registration, heartbeat, chat and console readiness. Local and isolated Docker bridge tests passed. Production Minecraft unchanged.

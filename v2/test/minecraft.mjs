@@ -21,6 +21,9 @@ const messages = [], activities = [];
 const everyone = {id: guildId};
 const channel = id => ({
   id, type: ChannelType.GuildText,
+  client:{user:{id:'bot'}},
+  fetchWebhooks:async()=>[],
+  createWebhook:async()=>({channelId:id,send:async data=>messages.push({id,...data})}),
   permissionsFor: who => ({has: () => who !== everyone || id === chatId}),
   send: async data => messages.push({id, ...data})
 });
@@ -124,7 +127,7 @@ test('OmniBot Minecraft bridge', {timeout:dev?235000:15000}, async t=>{
   const chat=(await (await post({events:[{kind:'chat',name:'yangk',id:'',text:'hello @everyone'}]})).json()).jobs;
   assert.equal(chat[0].kind,'chat');
   assert.equal(chat[0].name,'yangk');
-  await waitFor(()=>messages.some(m=>m.id===chatId && m.content.includes('hello') && !m.allowedMentions.parse.length),4500,'Chat was not forwarded');
+  await waitFor(()=>messages.some(m=>m.id===chatId && m.username==='yangk' && m.content==='hello @everyone' && !m.allowedMentions.parse.length),4500,'Chat was not forwarded');
   assert.match(await interaction('unlink'),/unlinked/);
   assert.equal(minecraftOverview(client).linked,0);
   setSetting('mc_commands','false');

@@ -37,6 +37,8 @@ Do not reuse credentials that were previously posted in chat; revoke those value
 
 ## Minecraft server bridge
 
+Give OmniBot **Manage Webhooks** in the selected Minecraft chat channel. It creates or reuses its own **OmniBot Minecraft** webhook. Each in-game message uses the speaker's Minecraft username. Set `YINGID_SKIN_ORIGIN` to the YingID API origin, without a path. OmniBot looks up the public profile by username, renders the head and hat layer from a same-origin skin, and caches the avatar as an application emoji. Skin selections refresh after five minutes. Missing skins use the webhook's default avatar. Discord messages from bots and webhooks never relay back into Minecraft.
+
 Install [OmniBot Hook for NeoForge 1.21.1](https://github.com/yangkerrrr/OmniBot-Hook) on the dedicated server. Clients need no additional mod. Each bot instance serves one Minecraft server and one Discord guild.
 
 1. Generate a random bridge key with `openssl rand -hex 32`. Set the same `OMNIBOT_MC_KEY` on the bot and the game server. Keep this key outside Git and use different keys for development and production.

@@ -5,6 +5,7 @@ import {
   type ChatInputCommandInteraction, type Client, type Guild, type Message, type TextChannel
 } from 'discord.js';
 import { db, setting } from './db.js';
+import { postChat } from './minecraft-chat.js';
 
 export const minecraftCommand = new SlashCommandBuilder().setName('minecraft')
   .setDescription('Link your WE Create SMP character to Discord')
@@ -67,7 +68,8 @@ const online = () => !!lastSync && Date.now() - lastSync < 15_000;
 const jobs: Job[] = [];
 const pending = new Map<string, {actor: string; channel: string; expires: number}>();
 const seen = new Map<string, number>();
-const logs: string[] = [], chat: string[] = [];
+const logs: string[] = [], chat: {name:string;content:string}[] = [];
+let posting=false;
 let logTarget = '', chatTarget = '';
 
 export const minecraftKeys = ['mc_chat_channel_id','mc_console_channel_id','mc_operator_role_id','mc_commands','mc_presence'];
@@ -178,7 +180,9 @@ function receive(guild: Guild | undefined, events: Event[], lines: unknown[]) {
       pairings.set(code, { uuid: e.id, name: e.name, expires: Date.now() + 300_000 });
       out.push({ kind: 'code', id: e.id, name: '', text: code });
     } else if (e.kind === 'chat' && relay && playerName.test(e.name)) {
-      queue(chat, '**' + escapeMarkdown(e.name) + '**  ' + escapeMarkdown(clean(e.text).slice(0, 512)));
+      const content=escapeMarkdown(clean(e.text).slice(0,512));
+      if(chat.length>=120)chat.shift();
+      if(content)chat.push({name:e.name,content});
     } else if (e.kind === 'result' && pending.get(e.id)?.actor === e.name) {
       audit('feedback', e.name, 'message=' + e.id);
       feedback(guild, e.id, e.text);
@@ -190,6 +194,20 @@ function receive(guild: Guild | undefined, events: Event[], lines: unknown[]) {
     out.push({kind:job.kind, id:job.id, name:job.name, text:job.text});
   }
   return { jobs: out, logs: !!target, chat: !!relay };
+}
+
+async function flushChat(guild:Guild|undefined) {
+  if(posting)return;
+  posting=true;
+  try {
+    while(chat.length) {
+      const ch=chatChannel(guild);
+      if(!ch || ch.id!==chatTarget) {chat.length=0;break;}
+      const item=chat.shift()!;
+      try {await postChat(ch,item.name,item.content);}
+      catch {console.warn('Minecraft webhook delivery failed in channel',ch.id);}
+    }
+  } finally {posting=false;}
 }
 
 const sending = new Set<string>();
@@ -240,7 +258,7 @@ export function registerMinecraft(app: Express, client: Client) {
     }
     if (!client.isReady() || !configured) return;
     if (logs.length) void flush(consoleChannel(guild), logTarget, logs, true);
-    if (chat.length) void flush(chatChannel(guild), chatTarget, chat, false);
+    if (chat.length) void flushChat(guild);
 
     if (now < rotateAt) return;
     rotateAt = now + 15_000;

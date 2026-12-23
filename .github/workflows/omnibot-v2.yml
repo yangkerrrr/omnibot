@@ -12,7 +12,7 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     defaults:
       run:
         working-directory: v2
@@ -30,13 +30,90 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm test
-      - name: Validate production Docker image
-        run: docker build --pull --tag "omnibot-v2-ci:${GITHUB_SHA}" .
+      - name: Build production image on CI, never on the host
+        if: github.event_name == 'push' && github.ref == 'refs/heads/v2'
+        run: |
+          set -euo pipefail
+          docker build --pull \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            --label 'org.opencontainers.image.source=https://github.com/yangkerrrr/omnibot' \
+            --tag "omnibot-auto:${GITHUB_SHA}" .
+          mkdir -p image-output
+          image="omnibot-v2-image-${GITHUB_SHA}.tar.gz"
+          docker save "omnibot-auto:${GITHUB_SHA}" | gzip -n > "image-output/${image}"
+          (cd image-output && sha256sum "$image" > "${image}.sha256")
+      - name: Upload CI image for the gated publisher
+        if: github.event_name == 'push' && github.ref == 'refs/heads/v2'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: OmniBot-v2-image-${{ github.sha }}
+          path: v2/image-output/
+          if-no-files-found: error
+          retention-days: 30
       - name: Package the bot and dashboard
+        if: github.event_name == 'push' && github.ref == 'refs/heads/v2'
         run: tar -czf omnibot-v2.tar.gz dist public package.json package-lock.json README.md .env.example
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'push' && github.ref == 'refs/heads/v2'
         with:
           name: OmniBot-v2
           path: v2/omnibot-v2.tar.gz
           if-no-files-found: error
           retention-days: 30
+
+  publish-image:
+    # A PR or manual dispatch can run tests but can never create a deploy asset.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/v2'
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: OmniBot-v2-image-${{ github.sha }}
+          path: image
+      - name: Check archive, loaded revision and publish exact-SHA release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          image="omnibot-v2-image-${GITHUB_SHA}.tar.gz"
+          tag="omnibot-v2-image-${GITHUB_SHA}"
+          cd image
+          sha256sum --check "${image}.sha256"
+          docker load --input "$image"
+          test "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "omnibot-auto:${GITHUB_SHA}")" = "$GITHUB_SHA"
+          digest="sha256:$(sha256sum "$image" | awk '{print $1}')"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            release="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${tag}")"
+            jq -e --arg sha "$GITHUB_SHA" --arg tag "$tag" '
+              .tag_name==$tag and .target_commitish==$sha and .draft==false and
+              .prerelease==false and .author.login=="github-actions[bot]"
+            ' <<<"$release" >/dev/null
+            matching="$(jq -r --arg asset "$image" '[.assets[] | select(.name==$asset)] | length' <<<"$release")"
+            if [ "$matching" = 0 ]; then
+              gh release upload "$tag" "$image" --repo "$GITHUB_REPOSITORY"
+            else
+              [ "$matching" = 1 ] || exit 2
+              jq -e --arg asset "$image" --arg digest "$digest" '
+                [.assets[] | select(.name==$asset and .state=="uploaded" and
+                  .digest==$digest and .uploader.login=="github-actions[bot]")] | length==1
+              ' <<<"$release" >/dev/null
+            fi
+          else
+            gh release create "$tag" "$image" --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" --title "OmniBot v2 CI image ${GITHUB_SHA}" \
+              --notes 'CI-built deploy image. No runtime environment or data is included.' --latest=false
+          fi
+          release="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${tag}")"
+          tag_ref="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${tag}")"
+          jq -e --arg sha "$GITHUB_SHA" --arg tag "$tag" --arg asset "$image" --arg digest "$digest" '
+            .tag_name==$tag and .target_commitish==$sha and .draft==false and .prerelease==false and
+            .author.login=="github-actions[bot]" and
+            ([.assets[] | select(.name==$asset)] | length)==1 and
+            ([.assets[] | select(.name==$asset and .state=="uploaded" and .digest==$digest and .uploader.login=="github-actions[bot]")] | length)==1
+          ' <<<"$release" >/dev/null
+          jq -e --arg sha "$GITHUB_SHA" --arg ref "refs/tags/$tag" '.ref==$ref and .object.type=="commit" and .object.sha==$sha' <<<"$tag_ref" >/dev/null

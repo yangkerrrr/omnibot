@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Poll a trusted branch's successful GitHub Actions run, build from that exact
-# commit, and replace only the configured Docker Compose service.
+# Poll a trusted branch's successful GitHub Actions run, verify its CI-built
+# image archive, and replace only the configured Docker Compose service.
 # Installation is deliberately manual; this script must never run in PR CI.
 set -Eeuo pipefail
 umask 077
@@ -98,10 +98,41 @@ db_hash="$(sha256sum "$release/v2/src/bot/db.ts" | awk '{print $1}')"
 [[ "$(git ls-remote "$repo" "refs/heads/$branch" | awk '{print $1}')" == "$target_sha" ]] || { echo 'Branch advanced; retry next poll' >&2; exit 0; }
 
 image_tag="omnibot-auto:$target_sha"
-# Dockerfile runs the complete test suite before build/prune. No env/data mounts.
-docker build --pull --label "org.opencontainers.image.revision=$target_sha" -t "$image_tag" "$release/v2"
+release_tag="omnibot-v2-image-$target_sha"
+asset_name="$release_tag.tar.gz"
+release_api="https://api.github.com/repos/yangkerrrr/omnibot/releases/tags/$release_tag"
+tag_api="https://api.github.com/repos/yangkerrrr/omnibot/git/ref/tags/$release_tag"
+release_json="$(curl --silent --show-error --fail --max-time 15 -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28' "$release_api")"
+tag_json="$(curl --silent --show-error --fail --max-time 15 -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28' "$tag_api")"
+asset_url="https://github.com/yangkerrrr/omnibot/releases/download/$release_tag/$asset_name"
+# The release is published only by the trusted push workflow after tests. The
+# GitHub asset digest binds the bytes; the tag and image label bind the commit.
+jq -e --arg sha "$target_sha" --arg tag "$release_tag" --arg name "$asset_name" --arg url "$asset_url" '
+  .tag_name==$tag and .target_commitish==$sha and .draft==false and .prerelease==false and
+  .author.login=="github-actions[bot]" and
+  ([.assets[] | select(.name==$name)] | length)==1 and
+  ([.assets[] | select(.name==$name and .state=="uploaded" and .browser_download_url==$url and
+    (.digest | test("^sha256:[0-9a-f]{64}$")) and .uploader.login=="github-actions[bot]")] | length)==1
+' <<<"$release_json" >/dev/null || { echo 'Release provenance mismatch' >&2; exit 2; }
+jq -e --arg sha "$target_sha" --arg tag "refs/tags/$release_tag" '.ref==$tag and .object.type=="commit" and .object.sha==$sha' <<<"$tag_json" >/dev/null || { echo 'Release tag does not point to trusted commit' >&2; exit 2; }
+asset_digest="$(jq -r --arg name "$asset_name" '.assets[] | select(.name==$name) | .digest' <<<"$release_json")"
+archive="$release/$asset_name"
+if [[ ! -f "$archive" || "sha256:$(sha256sum "$archive" | awk '{print $1}')" != "$asset_digest" ]]; then
+  download_tmp="$(mktemp "$release/.image.XXXXXXXX")"
+  if ! curl --silent --show-error --fail --location --proto '=https' --proto-redir '=https' --tlsv1.2 --max-time 1800 --retry 3 --retry-delay 2 --output "$download_tmp" "$asset_url"; then
+    rm -f -- "$download_tmp"; echo 'CI image download failed; live service unchanged' >&2; exit 1
+  fi
+  [[ "sha256:$(sha256sum "$download_tmp" | awk '{print $1}')" == "$asset_digest" ]] || { rm -f -- "$download_tmp"; echo 'CI image digest mismatch; live service unchanged' >&2; exit 2; }
+  mv -f -- "$download_tmp" "$archive"
+fi
+[[ "$(git ls-remote "$repo" "refs/heads/$branch" | awk '{print $1}')" == "$target_sha" ]] || { echo 'Branch advanced during image download; retry next poll' >&2; exit 0; }
+# Production never executes npm, Vite or a Dockerfile. The archive is loaded
+# only after both exact-head CI success and release digest/provenance checks.
+docker load --input "$archive" >/dev/null
 new_image_id="$(docker image inspect -f '{{.Id}}' "$image_tag")"
-[[ "$new_image_id" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo 'Invalid candidate image identity' >&2; exit 2; }
+new_revision="$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image_tag")"
+new_platform="$(docker image inspect -f '{{.Os}}/{{.Architecture}}' "$image_tag")"
+[[ "$new_image_id" =~ ^sha256:[0-9a-f]{64}$ && "$new_revision" == "$target_sha" && "$new_platform" == 'linux/amd64' ]] || { echo 'Invalid CI image identity, revision or platform' >&2; exit 2; }
 
 # Existing live compose remains authoritative for ports, env, data and networks.
 old_tag="omnibot-auto:rollback-$active_sha"

@@ -1,5 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import express, { type Express, type Request, type Response } from 'express';
+import type { VerifiedGrant } from '../bot/welcome-events.js';
 
 // This gate is intentionally single-purpose. No request can supply a guild,
 // application, role, callback URL, username, or token. The host must pin them.
@@ -38,7 +39,8 @@ type Role = { id: string; name: string; managed: boolean; position: number; perm
 type Member = { user: { id: string; bot?: boolean }; roles: string[]; pending?: boolean };
 type Transport = typeof fetch;
 type Diagnostic = { event:'join_gate_failed'; incident:string; stage:string; status?:number; code?:string|number };
-type Options = { diagnostic?: (event:Diagnostic)=>void; env?: NodeJS.ProcessEnv; fetch?: Transport; now?: () => number; maxSessions?: number; ratePerMinute?: number };
+type GrantHook = (event:VerifiedGrant)=>unknown;
+type Options = { onVerifiedMemberGrant?:GrantHook; diagnostic?: (event:Diagnostic)=>void; env?: NodeJS.ProcessEnv; fetch?: Transport; now?: () => number; maxSessions?: number; ratePerMinute?: number };
 class GateFailure extends Error {
   constructor(readonly status?:number, readonly code?:string|number) { super('Join gate verification failed'); }
 }
@@ -135,7 +137,7 @@ class DiscordJoin {
     if (response.status !== 201 && response.status !== 204) return httpFailure(response);
     // Never send role, mute, nick, or screening overrides in the join request.
   }
-  async grant(user: string) {
+  async grant(user: string,onVerifiedMemberGrant?:GrantHook,now=Date.now) {
     // Fresh role & ban checks followed by a fresh membership screening check.
     await this.roleCheck();
     if (!await this.notBanned(user)) return 'denied';
@@ -148,7 +150,13 @@ class DiscordJoin {
       if (response.status!==204) return httpFailure(response);
       const verified = await this.member(user);
       this.stage='role_confirmation';
-      if (!verified || verified.pending!==false || !verified.roles.includes(this.config.role)) fail();
+      if (!verified || verified.user.bot===true || verified.pending!==false || !verified.roles.includes(this.config.role)) fail();
+      // Only a newly applied, confirmed role grant may produce a welcome event.
+      // No OAuth tokens, request context, or historical member data are passed.
+      if(onVerifiedMemberGrant){
+        const event:VerifiedGrant={kind:'verified-member-grant',appId:this.config.app,guildId:this.config.guild,roleId:this.config.role,memberId:user,confirmedAt:now(),newGrant:true};
+        setImmediate(()=>{void Promise.resolve().then(()=>onVerifiedMemberGrant(event)).catch(()=>{console.warn('Verified member welcome notification failed.');});});
+      }
     }
     return 'success';
   }
@@ -272,7 +280,7 @@ export function registerJoinGate(app: Express, options: Options = {}) {
     // could invalidate that separate sign-in. Discard the short-lived in-memory
     // access token here; never revoke, refresh, persist or reuse either token.
     access='';
-    try { if(ready)result=await discord.grant(user); }
+    try { if(ready)result=await discord.grant(user,options.onVerifiedMemberGrant,now); }
     catch(error) { reportFailure(error);result='failed'; }
     finally { if(locked)usersInFlight.delete(user);active--; }
     return finish(result);

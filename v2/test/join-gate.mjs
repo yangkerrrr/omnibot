@@ -295,3 +295,37 @@ test('extra scopes cannot compensate for missing required canonical grant',async
  const f=await fixture(t,{tokenScope:'identify guilds.join email',grantScopes:['identify','email']});
  assert.doesNotMatch((await f.flow()).html,/You.re in/);assert.equal(f.state.grants,0);assert.equal(f.diagnostics[0].stage,'authorization_scopes_missing');
 });
+
+test('new confirmed Member grant dispatches exactly one minimal internal welcome notification',async t=>{
+ const events=[];
+ const f=await fixture(t,{}, {onVerifiedMemberGrant:event=>{events.push(event)}});
+ const result=await f.flow();
+ assert.match(result.html,/You['’]re in/);
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.deepEqual(events,[{kind:'verified-member-grant',appId:JOIN_APP,guildId:JOIN_GUILD,roleId:JOIN_ROLE,memberId:user,confirmedAt:f.state.clock,newGrant:true}]);
+ const serialized=JSON.stringify(events);
+ for(const secret of [access,refresh,env.DISCORD_TOKEN,env.DISCORD_OAUTH_CLIENT_SECRET,'synthetic-code'])assert.ok(!serialized.includes(secret));
+ assert.equal((await f.callback(result.auth)).status,403);await new Promise(resolve=>setImmediate(resolve));assert.equal(events.length,1);
+});
+for(const [name,changes] of Object.entries({
+ 'already Member':{member:{user:{id:user},roles:[JOIN_ROLE],pending:false}},
+ 'screening pending':{pending:true},
+ 'screening unknown':{pendingMissing:true},
+ 'ban':{banned:true},
+ 'role grant failed':{roleFailure:true},
+ 'role not confirmed':{roleNotReflected:true},
+ 'join failed':{joinFailure:true},
+ 'wrong scope':{grantScopes:['identify']}
+})){
+ test(name+' emits no verified welcome callback',async t=>{
+  const events=[],f=await fixture(t,changes,{onVerifiedMemberGrant:event=>{events.push(event)}});
+  await f.flow();await new Promise(resolve=>setImmediate(resolve));assert.deepEqual(events,[]);
+ });
+}
+test('throwing or rejecting welcome callback does not change completed OAuth access',async t=>{
+ for(const callback of [()=>{throw Error('not exposed');},async()=>{throw Error('not exposed');}]){
+  const f=await fixture(t,{}, {onVerifiedMemberGrant:callback});
+  assert.match((await f.flow()).html,/You['’]re in/);assert.equal(f.state.grants,1);assert.equal(f.diagnostics.length,0);
+  await new Promise(resolve=>setImmediate(resolve));
+ }
+});

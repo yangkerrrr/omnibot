@@ -7,10 +7,10 @@ welcome publisher. An already-present Member role is not a new grant. The grant
 must have succeeded and been re-fetched with pending === false. Do not derive
 events from an HTTP request body or replay historic membership.
 
-## Integration (not yet wired)
+## Integration (join-gate hook wired; startup still pending)
 
-1. Add an optional server-local callback (type VerifiedGrant) to join-gate Options.
-2. In DiscordJoin.grant, accept callback argument. Inside the existing
+1. The gate exposes optional server-local onVerifiedMemberGrant (type VerifiedGrant).
+2. DiscordJoin.grant now accepts the callback argument. Inside the existing
    !member.roles.includes(config.role) branch ONLY, after PUT returns 204 and re-fetch
    confirms non-pending membership + configured role, dispatch a fresh event:
    kind verified-member-grant, appId=config.app, guildId=config.guild,

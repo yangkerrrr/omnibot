@@ -166,6 +166,10 @@ export function registerJoinGate(app: Express, options: Options = {}) {
     next();
   });
   router.get('/',(req,res)=>{
+    // Native form navigation must retain its same-origin Origin header.
+    // no-referrer can serialize it to null in Firefox; keep that stricter
+    // policy on callbacks/results, which may contain OAuth parameters.
+    res.set('Referrer-Policy','origin');
     const previous=cookie(req);if(previous)sessions.delete(previous);
     if(sessions.size>=max)return page(res,'Try again soon.','<p>Verification is busy. Please retry in a few minutes.</p>',503);
     const id=nonce(),csrf=nonce();

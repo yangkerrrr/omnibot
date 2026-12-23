@@ -69,7 +69,7 @@ async function fixture(t, changes={}, options={}){
  async function begin(){
   const first=await request('/join');assert.equal(first.status,200);
   assert.match(first.headers.get('set-cookie'),/HttpOnly/);assert.match(first.headers.get('set-cookie'),/Secure/);assert.match(first.headers.get('set-cookie'),/SameSite=Lax/);
-  assert.equal(first.headers.get('cache-control'),'no-store');assert.equal(first.headers.get('referrer-policy'),'no-referrer');
+  assert.equal(first.headers.get('cache-control'),'no-store');assert.equal(first.headers.get('referrer-policy'),'origin');
   const html=await first.text();assert.match(html,/this one server/);assert.match(html,/not keep your access or refresh token/);assert.match(html,/authorization remains in your Authorized Apps/);
   const csrf=html.match(/name="csrf" value="([^"]+)"/)[1];
   return {csrf,cookie:cookie(first)};
@@ -88,8 +88,10 @@ async function fixture(t, changes={}, options={}){
   const auth=await start(await begin());
   const response=await callback(auth);
   assert.equal(response.status,303);assert.equal(response.headers.get('location'),'/join/result');
+  assert.equal(response.headers.get('referrer-policy'),'no-referrer');
   const result=await request('/join/result',{headers:{cookie:cookie(response)}});
   const html=await result.text();assert.equal(result.status,200);
+  assert.equal(result.headers.get('referrer-policy'),'no-referrer');
   assert.ok(!html.includes(access)&&!html.includes(refresh));
   assert.ok(!response.headers.get('location').includes('synthetic-code'));
   return {auth,response,html};
@@ -112,6 +114,7 @@ test('GET cannot start OAuth, cross-origin and mismatched CSRF cannot start, wro
  const session=await f.begin();
  assert.equal((await f.request('/join/start')).status,404);
  assert.equal((await f.start(session,{headers:{origin:'https://evil.example'}})).response.status,403);
+ assert.equal((await f.start(session,{headers:{origin:'null'}})).response.status,403);
  assert.equal((await f.start(session,{body:new URLSearchParams({csrf:'x'})})).response.status,403);
  assert.equal((await f.start(session,{body:new URLSearchParams({csrf:session.csrf,guild:'other'})})).response.status,403);
  const auth=await f.start(session);
@@ -119,6 +122,20 @@ test('GET cannot start OAuth, cross-origin and mismatched CSRF cannot start, wro
  assert.equal((await f.callback(auth,{query:{iss:'https://evil.example'}})).status,403);
  assert.equal((await f.callback(auth,{headers:{cookie:'none'}})).status,403);
  assert.equal((await f.callback(auth,{method:'HEAD'})).status,405);
+ assert.equal(f.state.exchange,0);
+});
+test('native form entry preserves origin without leaking callback parameters',async t=>{
+ const f=await fixture(t);
+ const session=await f.begin();
+ const rejected=await f.start(session,{headers:{origin:'null'}});
+ assert.equal(rejected.response.status,403);
+ assert.equal(rejected.response.headers.get('referrer-policy'),'no-referrer');
+ const auth=await f.start(session);
+ assert.equal(auth.response.status,303);
+ assert.equal(auth.response.headers.get('referrer-policy'),'no-referrer');
+ const invalid=await f.callback(auth,{query:{state:'invalid'}});
+ assert.equal(invalid.status,403);
+ assert.equal(invalid.headers.get('referrer-policy'),'no-referrer');
  assert.equal(f.state.exchange,0);
 });
 test('replay across fresh session and expiry are rejected',async t=>{

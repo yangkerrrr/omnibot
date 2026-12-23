@@ -2,7 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { mkdir, open, readFile, rename, rm, stat } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { isIP } from 'node:net';
-import { renderStatusPng, statusTemplateHash, type StatusSnapshot } from './status-card-renderer.js';
+import { renderStatusPng, rasterizeInWorker, statusPresentation, statusTemplateHash, type StatusSnapshot } from './status-card-renderer.js';
 
 export const CARD_KEYS=['rules','verify','how-to-join','status','welcome'] as const;
 export type CardKey=typeof CARD_KEYS[number];
@@ -63,18 +63,23 @@ async function readState(path:string):Promise<CardState|null>{
 }
 /** Durable intent + exclusive process lock. A stale lock or ambiguous send fails closed. */
 export class CommunityCardPublisher{
- constructor(readonly stateDirectory:string,private readonly now:()=>number=Date.now){}
- async publish(card:Card,transport:CardTransport,options:{approvedHash:string;image?:CardImage;status?:string;updateOnly?:boolean;allowCreate?:boolean;dynamicStatus?:{snapshot:StatusSnapshot;background:Buffer;approvedTemplateHash:string}}):Promise<'created'|'updated'|'unchanged'|'deferred'>{
+ constructor(readonly stateDirectory:string,private readonly now:()=>number=Date.now,private readonly rasterize=rasterizeInWorker){}
+ async publish(card:Card,transport:CardTransport,options:{approvedHash:string;image?:CardImage;status?:string;updateOnly?:boolean;allowCreate?:boolean;statusSnapshot?:StatusSnapshot;dynamicStatus?:{snapshot:StatusSnapshot;background:Buffer;approvedTemplateHash:string}}):Promise<'created'|'updated'|'unchanged'|'deferred'>{
   card=validateCard(card);const target=validateTarget(transport.target);if(options.approvedHash!==approvalHash(card,target,options.image))throw Error('Card content/destination has not been approved');
   if(options.status!==undefined)throw Error('Arbitrary status copy is not approved; use the pinned renderer');
   let image=options.image,status:string|undefined;
   const statusCard=card.key==='status';
   if(options.dynamicStatus){
-   if(!statusCard||status!==undefined||!image||!card.image)throw Error('Dynamic status requires the approved base status image and no arbitrary status copy');
+   if(!statusCard||options.statusSnapshot!==undefined||!image||!card.image)throw Error('Dynamic status requires the approved base status image and no arbitrary status copy');
    const dynamic=options.dynamicStatus;
    if(dynamic.approvedTemplateHash!==statusTemplateHash(options.approvedHash,dynamic.background))throw Error('Dynamic status template/background has not been approved');
-   const rendered=renderStatusPng(dynamic.snapshot,dynamic.background,this.now());
+   const rendered=await renderStatusPng(dynamic.snapshot,dynamic.background,this.now(),this.rasterize);
    image=rendered.image;status=rendered.status;card={...card,image:{filename:image.filename,alt:image.alt}};
+  }else if(options.statusSnapshot!==undefined){
+   if(!statusCard)throw Error('Status snapshot belongs only to the status card');
+   // The existing static header and all manifest copy/links retain their original
+   // approval. Only validated runtime observations populate native V2 text.
+   status=statusPresentation(options.statusSnapshot,this.now()).text;
   }
   if(statusCard&&!transport.matches)throw Error('Status requires fresh payload verification');
   const payload=cardPayload(card,image,status),marker=cardMarker(card.key),contentHash=hash(JSON.stringify(payload)+(image?hash(image.data):''));

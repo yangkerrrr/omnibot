@@ -35,9 +35,13 @@ All publishing and status refresh are disabled unless explicitly configured. The
 
 API reference: https://docs.discord.com/developers/components/reference
 
-## Approved dynamic Status artwork
+## Default Status: approved static header + native text
 
-Use the existing approved Status manifest entry and its separately approved static base image as before. Set these **additional private** pins before rendering or refreshing the live Status card:
+Status uses the existing approved static image and manifest unchanged. Dynamic fields in the native Discord Text Display come only from normalized verified observations. Standalone CLI shows UNKNOWN. No background or extra template pin is required for this default, and runtime does not invoke Resvg. Existing 60-second cooldown, exact content verification, pending edit and same-message recovery remain in force.
+
+## Optional approved info-image renderer (disabled by default)
+
+Use the existing approved Status manifest entry and its separately approved static base image as before. Do not enable this optional path for the standard static-header design. For a separately approved dynamic information image, set COMMUNITY_CARDS_STATUS_RENDER_IMAGE=true and these **additional private** pins:
 
 - COMMUNITY_CARDS_STATUS_BACKGROUND: path to the reviewed 1600×900 PNG background, mounted in persistent data (the renderer never downloads artwork).
 - COMMUNITY_CARDS_STATUS_TEMPLATE_APPROVAL: the exact statusTemplateApproval returned by the compiled CLI preview command. It binds the approved base content, destination, static artwork, renderer version/source and background bytes. Re-review and regenerate after changing any of them.
@@ -46,4 +50,6 @@ Run npm run build and node scripts/community-card.mjs preview status with the co
 
 A separate persistent 60-second mutation cap applies to Status creates/edits across operator and runtime processes. Each attempted edit first saves its intended hash and timestamp; the previous confirmed hash and message ID remain intact until fresh Discord ownership, components and exact CDN attachment contents are verified. A verified identical payload is a no-op, even after an ambiguous response or restart. Failed edits retain a durable pending intent and cooldown; a crash with uncertain edit timing waits a conservative additional minute on recovery. Never delete or recreate the card to repair a failed edit. The current approved payload can be reapplied to the same message after cooldown; stale locks still require manual reconciliation. If Discord CDN verification is unavailable, the operation fails closed rather than trusting saved hashes or filenames.
 
-All other community card keys retain their existing static approval and explicit-create rules. Dynamic status is disabled without the background/template approval configuration and the existing publication enable.
+All other community card keys retain their existing static approval and explicit-create rules. Optional dynamic image rendering stays disabled unless its explicit enable, background/template approval configuration and the existing publication enable are present. Native Text Display status needs no optional template approval.
+
+The native Resvg rasterizer runs in a short-lived subprocess per render with bounded input/output and a 20-second timeout. A native allocation failure cannot abort the main bot process, and terminating the child releases its native memory. Linux production loads the Docker-installed DejaVu fonts explicitly, not the full system font database. Standalone development may use local system fonts only inside that isolated child. A renderer failure leaves the existing message untouched. The renderer version and actual worker source are part of the template approval pin; regenerate/reapprove it after this change. Tests run sequentially to avoid simultaneous large native allocations on memory-constrained developers' computers.

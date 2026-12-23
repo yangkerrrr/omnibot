@@ -2,7 +2,7 @@ import { Client, ChannelType, MessageFlags, PermissionFlagsBits, type Message } 
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { liveCardMatches } from './card-live-match.js';
-import { runtimeSnapshot, statusTemplateHash, type StatusSnapshot } from './status-card-renderer.js';
+import { runtimeSnapshot, statusPresentation, statusTemplateHash, type StatusSnapshot } from './status-card-renderer.js';
 import { resolve, join } from 'node:path';
 import { CARD_KEYS, CommunityCardPublisher, approvalHash, cardPayload, statusCopy, validateCard, validateTarget, type Card, type CardKey, type CardImage, type Target, type CardTransport, type CardPayload } from './community-cards.js';
 
@@ -44,7 +44,7 @@ export function cardSettings(env=process.env){
  const targets=JSON.parse(env.COMMUNITY_CARDS_TARGETS_JSON),approvals=JSON.parse(env.COMMUNITY_CARDS_APPROVALS_JSON);
  if(!targets||typeof targets!=='object'||Array.isArray(targets)||!approvals||typeof approvals!=='object'||Array.isArray(approvals))throw Error('Invalid card pins');
  for(const key of Object.keys(targets)){if(!CARD_KEYS.includes(key as CardKey))throw Error('Unexpected card target');const t=validateTarget(targets[key]);if(t.guildId!==env.DISCORD_GUILD_ID||t.appId!==env.DISCORD_CLIENT_ID)throw Error('Card app/guild pin mismatch');}
- return {statusBackground:env.COMMUNITY_CARDS_STATUS_BACKGROUND?resolve(env.COMMUNITY_CARDS_STATUS_BACKGROUND):undefined,statusTemplateApproval:env.COMMUNITY_CARDS_STATUS_TEMPLATE_APPROVAL,manifest:resolve(env.COMMUNITY_CARDS_MANIFEST),state:resolve(env.COMMUNITY_CARDS_STATE_DIR),assets:resolve(env.COMMUNITY_CARDS_ASSETS_DIR||'.'),targets:targets as Partial<Record<CardKey,Target>>,approvals:approvals as Partial<Record<CardKey,string>>};
+ return {statusRenderImage:env.COMMUNITY_CARDS_STATUS_RENDER_IMAGE==='true',statusBackground:env.COMMUNITY_CARDS_STATUS_BACKGROUND?resolve(env.COMMUNITY_CARDS_STATUS_BACKGROUND):undefined,statusTemplateApproval:env.COMMUNITY_CARDS_STATUS_TEMPLATE_APPROVAL,manifest:resolve(env.COMMUNITY_CARDS_MANIFEST),state:resolve(env.COMMUNITY_CARDS_STATE_DIR),assets:resolve(env.COMMUNITY_CARDS_ASSETS_DIR||'.'),targets:targets as Partial<Record<CardKey,Target>>,approvals:approvals as Partial<Record<CardKey,string>>};
 }
 export async function loadCard(key:CardKey,settings:ReturnType<typeof cardSettings>):Promise<{card:Card;image?:CardImage}>{
  const root=JSON.parse(await readFile(settings.manifest,'utf8'));if(!Array.isArray(root.cards)||root.cards.length>5)throw Error('Invalid card manifest');
@@ -52,15 +52,16 @@ export async function loadCard(key:CardKey,settings:ReturnType<typeof cardSettin
  return {card,...(card.image?{image:{...card.image,data:await readFile(join(settings.assets,card.image.filename))}}:{})};
 }
 export async function statusTemplateOptions(key:CardKey,s:ReturnType<typeof cardSettings>,snapshot:StatusSnapshot|undefined){
- if(key!=='status'||!snapshot)return undefined;
+ if(key!=='status'||!snapshot||!s.statusRenderImage)return undefined;
  if(!s.statusBackground||!s.statusTemplateApproval)throw Error('Approve the pinned dynamic status template before publishing');
  return {snapshot,background:await readFile(s.statusBackground),approvedTemplateHash:s.statusTemplateApproval};
 }
-export async function previewCommunityCard(key:CardKey,env=process.env){const s=cardSettings(env),{card,image}=await loadCard(key,s),target=s.targets[key];if(!target)throw Error('Target not pinned');const base=approvalHash(card,target,image);return {approvalHash:base,payload:cardPayload(card,image),...(key==='status'&&s.statusBackground?{statusTemplateApproval:statusTemplateHash(base,await readFile(s.statusBackground))}:{})};}
+export async function previewCommunityCard(key:CardKey,env=process.env){const s=cardSettings(env),{card,image}=await loadCard(key,s),target=s.targets[key];if(!target)throw Error('Target not pinned');const base=approvalHash(card,target,image);return {approvalHash:base,payload:cardPayload(card,image,key==='status'?statusPresentation({sourceVerified:false}).text:undefined),...(key==='status'&&s.statusBackground?{statusTemplateApproval:statusTemplateHash(base,await readFile(s.statusBackground))}:{})};}
 export async function publishCommunityCard(client:Client,key:CardKey,options:{env?:NodeJS.ProcessEnv;status?:string;updateOnly?:boolean;allowCreate?:boolean;statusSnapshot?:StatusSnapshot}={}){
  const env=options.env??process.env;if(env.COMMUNITY_CARDS_PUBLISH_ENABLED!=='true')throw Error('Community card publication is disabled');
  const s=cardSettings(env),{card,image}=await loadCard(key,s),target=s.targets[key];if(!target)throw Error('Target not pinned');
- return new CommunityCardPublisher(s.state).publish(card,discordCardTransport(client,target),{approvedHash:s.approvals[key]??'',image,status:options.status,dynamicStatus:await statusTemplateOptions(key,s,options.statusSnapshot),updateOnly:options.updateOnly,allowCreate:options.allowCreate});
+ const dynamicStatus=await statusTemplateOptions(key,s,options.statusSnapshot);
+ return new CommunityCardPublisher(s.state).publish(card,discordCardTransport(client,target),{approvedHash:s.approvals[key]??'',image,status:options.status,dynamicStatus,statusSnapshot:dynamicStatus?undefined:options.statusSnapshot,updateOnly:options.updateOnly,allowCreate:options.allowCreate});
 }
 let updating=false;
 /** Update existing status card only. Never creates a first message or sends welcome announcements. */

@@ -39,5 +39,6 @@ export function restCardTransport(rest:CardRest,value:Target):CardTransport{
 export async function publishRestCard(rest:CardRest,key:CardKey,options:{env?:NodeJS.ProcessEnv;allowCreate?:boolean;status?:string;statusSnapshot?:StatusSnapshot}={}){
  const env=options.env??process.env;if(env.COMMUNITY_CARDS_PUBLISH_ENABLED!=='true')throw Error('Card publication disabled');
  const s=cardSettings(env),{card,image}=await loadCard(key,s),target=s.targets[key];if(!target)throw Error('Target not pinned');
- return new CommunityCardPublisher(s.state).publish(card,restCardTransport(rest,target),{approvedHash:s.approvals[key]??'',image,allowCreate:options.allowCreate,status:options.status,dynamicStatus:await statusTemplateOptions(key,s,options.statusSnapshot)});
+ const dynamicStatus=await statusTemplateOptions(key,s,options.statusSnapshot);
+ return new CommunityCardPublisher(s.state).publish(card,restCardTransport(rest,target),{approvedHash:s.approvals[key]??'',image,allowCreate:options.allowCreate,status:options.status,dynamicStatus,statusSnapshot:dynamicStatus?undefined:options.statusSnapshot});
 }

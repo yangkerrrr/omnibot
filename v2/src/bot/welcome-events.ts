@@ -28,7 +28,9 @@ export function validateWelcomePolicy(value:any):WelcomePolicy{
 export function welcomeApproval(value:WelcomePolicy){return hash(JSON.stringify(validateWelcomePolicy(value)));}
 export function cleanWelcomeName(value:unknown){
  if(typeof value!=='string')return 'New member';
- const clean=[...value.normalize('NFKC').replace(/[^\p{L}\p{N}\p{M} .'-]/gu,' ').replace(/\s+/g,' ').trim()].slice(0,40).join('');
+ const normalized=value.normalize('NFKC').replace(/[^\p{L}\p{N}\p{M} .'-]/gu,' ').replace(/\s+/g,' ').trim();
+ const clusters=Array.from(new Intl.Segmenter(undefined,{granularity:'grapheme'}).segment(normalized),part=>part.segment);
+ const clean=clusters.length>20?clusters.slice(0,19).join('').trimEnd()+'.':normalized;
  return clean&&/[\p{L}\p{N}]/u.test(clean)?clean:'New member';
 }
 function markdownName(value:string){return value.replace(/[\\*_`~|]/g,'\\$&');}

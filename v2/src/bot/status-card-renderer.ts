@@ -56,12 +56,18 @@ export function statusTemplateHash(baseHash:string,background:Buffer){
 }
 // A native allocation abort or leak must not kill or accumulate in the long-running
 // bot. A bounded subprocess owns Resvg and exits after every PNG.
+export function rasterWorkerEnv(env:NodeJS.ProcessEnv=process.env,platform=process.platform):NodeJS.ProcessEnv{
+ const clean:NodeJS.ProcessEnv={LANG:'C.UTF-8'};
+ const keys=platform==='win32'?['SystemRoot','WINDIR','TEMP','TMP','PATH']:['TMPDIR'];
+ for(const key of keys)if(env[key]!==undefined)clean[key]=env[key];
+ return clean;
+}
 export async function rasterizeInWorker(svg:string):Promise<Buffer>{
  if(Buffer.byteLength(svg)>12*1024*1024)throw Error('Status SVG too large');
  const source=import.meta.url.endsWith('.ts');
  const worker=fileURLToPath(new URL(source?'./status-render-worker.ts':'./status-render-worker.js',import.meta.url));
  return await new Promise<Buffer>((resolve,reject)=>{
-  const child=spawn(process.execPath,['--max-old-space-size=128',...(source?['--import','tsx']:[]),worker],{stdio:['pipe','pipe','ignore'],windowsHide:true});
+  const child=spawn(process.execPath,['--max-old-space-size=128',...(source?['--import','tsx']:[]),worker],{stdio:['pipe','pipe','ignore'],windowsHide:true,env:rasterWorkerEnv()});
   const chunks:Buffer[]=[];let bytes=0,error:Error|undefined;
   const fail=(message:string)=>{error??=Error(message);child.kill();};
   const timer=setTimeout(()=>fail('Status renderer timed out'),20_000);

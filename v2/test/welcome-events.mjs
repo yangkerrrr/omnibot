@@ -50,7 +50,7 @@ test('member loses role during render, bot, screening and role denial fail witho
  assert.deepEqual(verified,{displayName:'name'});
 });
 test('unknown counts omitted, spoofed markup cleaned; pool has no arbitrary paths or duplicate images',()=>{
- assert.equal(cleanWelcomeName('**<@123> @everyone**'),'123 everyone');assert.equal(cleanWelcomeName('\u202e'), 'New member');assert.equal(cleanWelcomeName('x'.repeat(100)).length,40);
+ assert.equal(cleanWelcomeName('**<@123> @everyone**'),'123 everyone');assert.equal(cleanWelcomeName('\u202e'), 'New member');assert.equal(cleanWelcomeName('x'.repeat(100)).length,20);
  assert.equal(selectDecorative(validateWelcomePolicy(policy),()=>0).pose,'wave');assert.equal(selectDecorative(validateWelcomePolicy(policy),()=>1).pose,'jump');
  assert.throws(()=>validateWelcomePolicy({...policy,pool:[{...policy.pool[0],file:'../bad.png'},policy.pool[1]]}));assert.throws(()=>validateWelcomePolicy({...policy,pool:[policy.pool[0],{...policy.pool[1],sha256:policy.pool[0].sha256}]}));assert.throws(()=>validateWelcomePolicy({...policy,pool:[]}));
 });

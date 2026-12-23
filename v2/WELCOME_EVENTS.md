@@ -7,7 +7,7 @@ welcome publisher. An already-present Member role is not a new grant. The grant
 must have succeeded and been re-fetched with pending === false. Do not derive
 events from an HTTP request body or replay historic membership.
 
-## Integration (join-gate hook wired; startup still pending)
+## Integration (wired, disabled by default)
 
 1. The gate exposes optional server-local onVerifiedMemberGrant (type VerifiedGrant).
 2. DiscordJoin.grant now accepts the callback argument. Inside the existing
@@ -57,3 +57,14 @@ receipt remains permanent even if a user leaves/rejoins or message is deleted.
 If a send is ambiguous, at most recover an exact canonical existing marker on
 a fresh event; otherwise refuse replacement. Never automatically send an old
 pending event; investigate manually. State/lock files contain no OAuth tokens.
+
+The runtime template is wcsmp-photo-welcome-v2. Obtain the renderer fingerprint
+from the exact deployed compiled build (not tsx source):
+
+  node --input-type=module -e "import {welcomeRendererFingerprint} from './dist/bot/welcome-runtime.js'; console.log(welcomeRendererFingerprint())"
+
+Use that digest in the reviewed private policy; calculate welcomeApproval(policy)
+from the same build. Only a valid matching complete policy constructs a REST
+client or enables the callback. The native raster worker runs without bot/OAuth
+credentials, with bounded input/output and timeout. Nothing in this module
+fetches a Minecraft username/skin from a network endpoint.

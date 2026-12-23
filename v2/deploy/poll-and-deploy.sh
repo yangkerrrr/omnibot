@@ -28,29 +28,40 @@ write_override() {
   mv -f "$state_dir/image.override.yaml.tmp" "$state_dir/image.override.yaml"
 }
 healthy() {
-  local attempt body
+  local expected_image="$1" attempt body running_container running_image
   for ((attempt=0;attempt<30;attempt++)); do
-    body="$(curl --silent --fail --show-error --max-time 3 "$health_url" 2>/dev/null || true)"
-    if [[ -n "$body" ]] && jq -e '.ok == true and .service == "omnibot"' <<<"$body" >/dev/null 2>&1; then return 0; fi
+    running_container="$(docker compose -f "$live_compose" ps -q "$service" 2>/dev/null || true)"
+    running_image=""
+    if [[ -n "$running_container" ]]; then running_image="$(docker inspect -f '{{.Image}}' "$running_container" 2>/dev/null || true)"; fi
+    if [[ "$running_image" == "$expected_image" ]]; then
+      body="$(curl --silent --fail --show-error --max-time 3 "$health_url" 2>/dev/null || true)"
+      if [[ -n "$body" ]] && jq -e '.ok == true and .service == "omnibot"' <<<"$body" >/dev/null 2>&1; then return 0; fi
+    fi
     sleep 3
   done
   return 1
 }
 rollback() {
-  local previous_tag="$1"
+  local previous_tag="$1" previous_sha="$2" previous_image="$3" restored_image
   echo 'New service failed health check; restoring previous image' >&2
+  restored_image="$(docker image inspect -f '{{.Id}}' "$previous_tag")"
+  [[ "$restored_image" == "$previous_image" ]] || { echo 'Previous image tag changed; manual intervention required' >&2; exit 1; }
   write_override "$previous_tag"
   compose up -d --no-build --no-deps "$service"
-  healthy || { echo 'Rollback health check FAILED; manual intervention required' >&2; exit 1; }
+  healthy "$previous_image" || { echo 'Rollback health check FAILED; manual intervention required' >&2; exit 1; }
+  # The process can die after updating active.sha but before clearing pending.
+  # On retry the pending record, not active.sha, owns the rollback identity.
+  printf '%s\n' "$previous_sha" >"$state_dir/active.sha.tmp"
+  mv -f "$state_dir/active.sha.tmp" "$state_dir/active.sha"
   rm -f "$state_dir/pending"
   echo 'Previous image restored; new commit not marked active' >&2
 }
 
 # A crashed/terminated prior run cannot leave a candidate silently active.
 if [[ -f "$state_dir/pending" ]]; then
-  read -r interrupted_sha previous_tag <"$state_dir/pending"
-  [[ "$interrupted_sha" =~ ^[0-9a-f]{40}$ && "$previous_tag" =~ ^omnibot-auto:[a-z0-9-]+$ ]] || { echo 'Invalid pending checkpoint' >&2; exit 2; }
-  rollback "$previous_tag"
+  read -r interrupted_sha previous_tag previous_sha previous_image <"$state_dir/pending"
+  [[ "$interrupted_sha" =~ ^[0-9a-f]{40}$ && "$previous_tag" =~ ^omnibot-auto:[a-z0-9-]+$ && "$previous_sha" =~ ^[0-9a-f]{40}$ && "$previous_image" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo 'Invalid pending checkpoint' >&2; exit 2; }
+  rollback "$previous_tag" "$previous_sha" "$previous_image"
   exit 1
 fi
 
@@ -60,6 +71,7 @@ active_sha="$(cat "$state_dir/active.sha")"
 current_container="$(docker compose -f "$live_compose" ps -q "$service")"
 [[ -n "$current_container" ]] || { echo 'Live container missing' >&2; exit 2; }
 current_image="$(docker inspect -f '{{.Image}}' "$current_container")"
+[[ "$current_image" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo 'Invalid live image identity' >&2; exit 2; }
 current_label="$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$current_image")"
 [[ "$current_label" == "$active_sha" ]] || { echo 'Live image does not match active checkpoint; manual reconciliation required' >&2; exit 2; }
 
@@ -88,6 +100,8 @@ db_hash="$(sha256sum "$release/v2/src/bot/db.ts" | awk '{print $1}')"
 image_tag="omnibot-auto:$target_sha"
 # Dockerfile runs the complete test suite before build/prune. No env/data mounts.
 docker build --pull --label "org.opencontainers.image.revision=$target_sha" -t "$image_tag" "$release/v2"
+new_image_id="$(docker image inspect -f '{{.Id}}' "$image_tag")"
+[[ "$new_image_id" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo 'Invalid candidate image identity' >&2; exit 2; }
 
 # Existing live compose remains authoritative for ports, env, data and networks.
 old_tag="omnibot-auto:rollback-$active_sha"
@@ -102,23 +116,33 @@ new_shape="$(jq -Sc --arg s "$service" 'del(.services[$s].image,.services[$s].bu
 # Consistent online SQLite backup. Keep private and never overwrite live data.
 live_db="$(dirname "$live_compose")/data/omnibot.sqlite"
 [[ -f "$live_db" ]] || { echo 'Live database missing; stopped' >&2; exit 2; }
-backup="$state_dir/backups/omnibot-$active_sha-to-$target_sha.sqlite"
-[[ ! -e "$backup" ]] || { echo 'Backup target already exists; stopped' >&2; exit 2; }
-python3 - "$live_db" "$backup" <<'PY'
+backup_tmp="$(mktemp "$state_dir/backups/.pending.XXXXXXXX")"
+backup="$state_dir/backups/omnibot-$active_sha-to-$target_sha-${backup_tmp##*.}.sqlite"
+if ! python3 - "$live_db" "$backup_tmp" <<'PY'
 import sqlite3,sys
 source=sqlite3.connect('file:'+sys.argv[1]+'?mode=ro',uri=True)
-dest=sqlite3.connect(sys.argv[2]);source.backup(dest);dest.close();source.close()
+dest=sqlite3.connect(sys.argv[2])
+try:
+    source.backup(dest)
+    if dest.execute('PRAGMA integrity_check').fetchall() != [('ok',)]:
+        raise RuntimeError('SQLite backup integrity check failed')
+finally:
+    dest.close()
+    source.close()
 PY
-printf '%s %s\n' "$target_sha" "$old_tag" >"$state_dir/pending.tmp"
+then rm -f -- "$backup_tmp"; echo 'SQLite backup failed; live service unchanged' >&2; exit 1; fi
+[[ -s "$backup_tmp" ]] || { rm -f -- "$backup_tmp"; echo 'SQLite backup is empty; live service unchanged' >&2; exit 1; }
+mv -f "$backup_tmp" "$backup"
+printf '%s %s %s %s\n' "$target_sha" "$old_tag" "$active_sha" "$current_image" >"$state_dir/pending.tmp"
 mv -f "$state_dir/pending.tmp" "$state_dir/pending"
 
-if ! compose up -d --no-build --no-deps "$service" || ! healthy; then
-  rollback "$old_tag"
+if ! compose up -d --no-build --no-deps "$service" || ! healthy "$new_image_id"; then
+  rollback "$old_tag" "$active_sha" "$current_image"
   exit 1
 fi
 new_container="$(docker compose -f "$live_compose" ps -q "$service")"
 new_image="$(docker inspect -f '{{.Image}}' "$new_container")"
-[[ "$new_image" == "$(docker image inspect -f '{{.Id}}' "$image_tag")" ]] || { rollback "$old_tag"; exit 1; }
+[[ "$new_image" == "$new_image_id" ]] || { rollback "$old_tag" "$active_sha" "$current_image"; exit 1; }
 printf '%s\n' "$target_sha" >"$state_dir/active.sha.tmp"
 mv -f "$state_dir/active.sha.tmp" "$state_dir/active.sha"
 rm -f "$state_dir/pending"

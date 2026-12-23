@@ -8,9 +8,10 @@ import { configuredGuildId, isConfiguredGuild, isConfiguredChannel } from './gui
 import Groq from 'groq-sdk';
 import { randomUUID } from 'node:crypto';
 import { db, setting } from './db.js';
-import { minecraftCommand, minecraftInteraction } from './minecraft.js';
+import { minecraftCommand, minecraftInteraction, minecraftOverview } from './minecraft.js';
 import { communityCommands, setupCommunityHandlers, runCommunitySweep } from './community.js';
 import { roadmapCommand, roadmapInteraction, runRoadmapSweep } from './roadmap-discord.js';
+import { refreshCommunityStatus } from './community-cards-discord.js';
 import { SUPPORT_HANDBOOK_CONTEXT } from './support-context.js';
 import { createLauncherPairCode, launcherToolDefinitions, performLauncherTool, requestLauncherAction } from './launcher-support.js';
 
@@ -391,7 +392,8 @@ export async function startBot(){
   const activeTakeovers=db.prepare("SELECT id FROM tickets WHERE guild_id=? AND status='open' AND ai_takeover=1 AND claimed_by IS NULL").all(configuredGuildId()) as any[];
   for(const ticket of activeTakeovers)void enqueueAiTurn(ticket.id,'takeover');
   void runRoadmapSweep(client);
-  setInterval(()=>{void runAiSweep();void runCommunitySweep(client);void runRoadmapSweep(client);},60_000);
+  void refreshCommunityStatus(client,minecraftOverview(client));
+  setInterval(()=>{void runAiSweep();void runCommunitySweep(client);void runRoadmapSweep(client);void refreshCommunityStatus(client,minecraftOverview(client));},60_000);
 }
 export async function runAiSweep(){
   if(!groq||setting('ai_enabled')?.value==='false')return;

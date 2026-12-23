@@ -1,6 +1,7 @@
 import { Client, ChannelType, MessageFlags, PermissionFlagsBits, type Message } from 'discord.js';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import { createMinecraftStatusReader } from './minecraft-status.js';
 import { liveCardMatches } from './card-live-match.js';
 import { runtimeSnapshot, statusPresentation, statusTemplateHash, type StatusSnapshot } from './status-card-renderer.js';
 import { resolve, join } from 'node:path';
@@ -64,9 +65,10 @@ export async function publishCommunityCard(client:Client,key:CardKey,options:{en
  return new CommunityCardPublisher(s.state).publish(card,discordCardTransport(client,target),{approvedHash:s.approvals[key]??'',image,status:options.status,dynamicStatus,statusSnapshot:dynamicStatus?undefined:options.statusSnapshot,updateOnly:options.updateOnly,allowCreate:options.allowCreate});
 }
 let updating=false;
+let gameReader:ReturnType<typeof createMinecraftStatusReader>|undefined;
 /** Update existing status card only. Never creates a first message or sends welcome announcements. */
 export async function refreshCommunityStatus(client:Client,minecraft:{connected?:boolean;lastSync?:number;status?:{online:number;max:number}|null}){
- if(process.env.COMMUNITY_CARDS_STATUS_ENABLED!=='true'||updating)return;updating=true;
- try{await publishCommunityCard(client,'status',{updateOnly:true,statusSnapshot:runtimeSnapshot(client.isReady(),minecraft)});}
+ if(process.env.COMMUNITY_CARDS_STATUS_ENABLED!=='true'||process.env.COMMUNITY_CARDS_PUBLISH_ENABLED!=='true'||updating)return;updating=true;
+ try{gameReader??=createMinecraftStatusReader();const game=await gameReader.observe();await publishCommunityCard(client,'status',{updateOnly:true,statusSnapshot:runtimeSnapshot(client.isReady(),minecraft,Date.now(),game)});}
  catch{console.warn('Community status card update deferred; verify approved target, state, content and audience.');}finally{updating=false;}
 }

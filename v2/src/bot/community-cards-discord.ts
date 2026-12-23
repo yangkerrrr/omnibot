@@ -26,7 +26,7 @@ export function discordCardTransport(client:Client,target:Target):CardTransport{
  target=validateTarget(target);
  const channel=async()=>{const channel=await targetChannel(client,target);const roles=await channel.guild.roles.fetch();if(audienceHash(channel,roles)!==target.aclHash)throw Error('Card audience changed; inspect and approve again');return channel;};
  const matches=(m:Message,marker:string)=>m.author.id===target.appId&&m.guildId===target.guildId&&m.channelId===target.channelId&&m.flags.has(MessageFlags.IsComponentsV2)&&markerIn(m.components.map(c=>c.toJSON()),marker);
- const get=async(id:string,marker:string)=>{const c=await channel(),m=await c.messages.fetch({message:id,force:true,cache:false});if(!matches(m,marker))throw Error('Saved card ownership or marker mismatch');return m;};
+ const get=async(id:string,marker:string)=>{const c=await channel(),m=await c.messages.fetch({message:id,force:true,cache:false});if(m.id!==id||!matches(m,marker))throw Error('Saved card ownership or marker mismatch');return m;};
  const options=(p:CardPayload,image?:CardImage)=>({flags:MessageFlags.IsComponentsV2 as const,components:p.components,allowedMentions:{parse:[] as ('roles'|'users'|'everyone')[]},files:image?[{attachment:image.data,name:image.filename,description:image.alt}]:[]});
  return {
   target,validate:async()=>{await channel();},
@@ -35,7 +35,7 @@ export function discordCardTransport(client:Client,target:Target):CardTransport{
    throw Error('History scan incomplete; refusing possible duplicate');
   },
   verify:async(id,marker)=>{await get(id,marker);},
-  matches:async(id,marker,payload,image)=>{const m=await get(id,marker);return liveCardMatches({components:m.components.map(c=>c.toJSON()),attachments:[...m.attachments.values()].map(a=>({filename:a.name,size:a.size,url:a.url,description:a.description,proxy_url:a.proxyURL}))},payload,image);},
+  matches:async(id,marker,payload,image)=>{const m=await get(id,marker);return liveCardMatches({id:m.id,channel_id:m.channelId,components:m.components.map(c=>c.toJSON()),attachments:[...m.attachments.values()].map(a=>({id:a.id,filename:a.name,size:a.size,url:a.url,description:a.description,proxy_url:a.proxyURL}))},payload,image,{channelId:target.channelId,messageId:id});},
   send:async(payload,image,nonce)=>{const c=await channel();return (await c.send({...options(payload,image),nonce,enforceNonce:true})).id;},
   edit:async(id,payload,image)=>{const marker=payload.components[0]?.components?.at(-1)?.content;if(typeof marker!=='string'||!CARD_KEYS.some(key=>marker===`-# OmniBot community-card:${key}`))throw Error('Missing card marker');const msg=await get(id,marker);await msg.edit({...options(payload,image),attachments:[]});},
  };

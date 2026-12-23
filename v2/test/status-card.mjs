@@ -115,14 +115,14 @@ test('crash before edit response cannot bypass rate cap after recovery; new entr
 });
 test('live comparisons validate complete components and attachment bytes, not saved hashes or filenames',async()=>{
  const r=await mockRaster(snapshot,background,NOW),payload=cardPayload({...base,image:{filename:r.image.filename,alt:r.image.alt}},r.image,r.status);
- const copy=structuredClone(payload.components);const url='https://cdn.discordapp.com/attachments/123/456/'+r.image.filename;
+ const copy=structuredClone(payload.components);const attachmentId='100000000000000005',context={channelId:target.channelId,messageId:message};const url='https://cdn.discordapp.com/attachments/'+context.channelId+'/'+attachmentId+'/'+r.image.filename;
  copy[0].components[0].items[0].media.url=url;
  copy[0].id=1;
- const actual={components:copy,attachments:[{filename:r.image.filename,description:r.image.alt,size:r.image.data.length,url}]};
- assert.equal(await liveCardMatches(actual,payload,r.image,async()=>r.image.data),true);
+ const actual={id:message,channel_id:target.channelId,components:copy,attachments:[{id:attachmentId,filename:r.image.filename,description:r.image.alt,size:r.image.data.length,url}]};
+ assert.equal(await liveCardMatches(actual,payload,r.image,context,async()=>r.image.data),true);
  const forged=Buffer.from(r.image.data);forged[forged.length-1]^=1;
- assert.equal(await liveCardMatches(actual,payload,r.image,async()=>forged),false);
- copy[0].components[1].content='unauthorized';assert.equal(await liveCardMatches(actual,payload,r.image,async()=>{throw Error('should not download');}),false);
+ assert.equal(await liveCardMatches(actual,payload,r.image,context,async()=>forged),false);
+ copy[0].components[1].content='unauthorized';assert.equal(await liveCardMatches(actual,payload,r.image,context,async()=>{throw Error('should not download');}),false);
 });
 
 test('legacy status state without an attempt timestamp cannot skip the migration cooldown',async()=>{
@@ -147,4 +147,75 @@ test('default native status uses only approved static header; raster never calle
  assert.equal(await native().publish(base,f.transport,{...opt,statusSnapshot:runtimeSnapshot(true,{connected:true,lastSync:now-1000,status:{online:4,max:20}},now)}),'updated');
  assert.equal(calls,0);assert.equal(f.counts.send,1);assert.equal(f.counts.edit,1);
  assert.equal((await f.state()).messageId,message);
+});
+
+const nestedAttachmentId='100000000000000005';
+const nestedContext={channelId:target.channelId,messageId:message};
+function nestedGalleryFixture(){
+ const png=new PNG({width:2,height:2});png.data.fill(255);
+ const image={filename:'status-header.png',data:PNG.sync.write(png),alt:'Original wooden Minecraft-style STATUS sign. Current observations are written as selectable text below.'};
+ const card={key:'status',title:'Status',body:'Approved status.',image:{filename:image.filename,alt:image.alt}};
+ const payload=cardPayload(card,image);
+ const components=structuredClone(payload.components),item=components[0].components[0].items[0];
+ item.spoiler=false;
+ item.media={id:'100000000000000006',attachment_id:nestedAttachmentId,url:'https://cdn.discordapp.com/attachments/'+target.channelId+'/'+nestedAttachmentId+'/'+image.filename+'?ex=1&is=2&hm=3',proxy_url:'https://media.discordapp.net/attachments/'+target.channelId+'/'+nestedAttachmentId+'/'+image.filename+'?ex=1&is=2&hm=3',width:2,height:2,content_type:'image/png',loading_state:2,flags:0,placeholder:'synthetic'};
+ return {card,image,payload,actual:{id:message,channel_id:target.channelId,flags:32768,attachments:[],components}};
+}
+test('actual Discord V2 nested attachment with no top-level attachments or size is verified byte exactly',async()=>{
+ const f=nestedGalleryFixture();let downloaded=0;
+ assert.equal(await liveCardMatches(f.actual,f.payload,f.image,nestedContext,async(url,size)=>{downloaded++;assert.equal(url,f.actual.components[0].components[0].items[0].media.url);assert.equal(size,f.image.data.length);return f.image.data;}),true);
+ assert.equal(downloaded,1);
+ const forged=Buffer.from(f.image.data);forged[forged.length-1]^=1;
+ assert.equal(await liveCardMatches(f.actual,f.payload,f.image,nestedContext,async()=>forged),false);
+});
+test('nested V2 wrong context, attachment ID, URL, filename, description, dimensions and extramedia fail before any download',async()=>{
+ const mutations=[
+  a=>{a.channel_id='100000000000000090';},
+  a=>{a.id='100000000000000090';},
+  a=>{a.components[0].components[0].items[0].media.attachment_id='100000000000000090';},
+  a=>{delete a.components[0].components[0].items[0].media.attachment_id;},
+  a=>{a.components[0].components[0].items[0].media.url=a.components[0].components[0].items[0].media.url.replace(target.channelId,'100000000000000090');},
+  a=>{a.components[0].components[0].items[0].media.url=a.components[0].components[0].items[0].media.url.replace('cdn.discordapp.com','evil.example');},
+  a=>{a.components[0].components[0].items[0].media.url=a.components[0].components[0].items[0].media.url.replace('status-header.png','other.png');},
+  a=>{a.components[0].components[0].items[0].media.proxy_url=a.components[0].components[0].items[0].media.proxy_url.replace(nestedAttachmentId,'100000000000000090');},
+  a=>{delete a.components[0].components[0].items[0].description;},
+  a=>{a.components[0].components[0].items[0].media.width=3;},
+  a=>{a.components[0].components[0].items[0].media.size=999;},
+  a=>{a.components[0].components[0].items[0].media.content_type='image/jpeg';},
+  a=>{a.components[0].components[0].items.push(structuredClone(a.components[0].components[0].items[0]));},
+  a=>{a.components[0].components.splice(1,0,structuredClone(a.components[0].components[0]));},
+  a=>{a.attachments=[{id:nestedAttachmentId,filename:'other.png'}];}
+ ];
+ for(const mutate of mutations){
+  const f=nestedGalleryFixture();mutate(f.actual);
+  assert.equal(await liveCardMatches(f.actual,f.payload,f.image,nestedContext,async()=>{throw Error('must not download unexpected media');}),false);
+ }
+});
+test('pending initial post recovers nested-only V2 media with no second send or edit',async()=>{
+ const f=nestedGalleryFixture(),dir=await mkdtemp(join(tmpdir(),'nested-status-test-'));let actual,sent=0,edited=0,fail=true;
+ const transport={target,validate:async()=>{},find:async()=>actual?message:null,verify:async(id,marker)=>{assert.equal(id,message);assert.equal(marker,cardMarker('status'));assert.ok(actual);},
+  send:async(payload)=>{sent++;actual=structuredClone(f.actual);actual.components=structuredClone(payload.components);actual.components[0].components[0].items[0]=structuredClone(f.actual.components[0].components[0].items[0]);return message;},
+  edit:async()=>{edited++;},
+  matches:async(id,marker,payload,image)=>{assert.equal(id,message);return liveCardMatches(actual,payload,image,nestedContext,async()=>{if(fail)throw Error('temporary CDN failure');return f.image.data;});}};
+ const options={approvedHash:approvalHash(f.card,target,f.image),image:f.image,allowCreate:true};
+ const pathname=join(dir,target.guildId+'-status.json');
+ await assert.rejects(new CommunityCardPublisher(dir,()=>NOW).publish(f.card,transport,options),/temporary CDN failure/);
+ assert.equal(JSON.parse(await readFile(pathname,'utf8')).pending,true);
+ fail=false;
+ assert.equal(await new CommunityCardPublisher(dir,()=>NOW).publish(f.card,transport,options),'unchanged');
+ const saved=JSON.parse(await readFile(pathname,'utf8'));assert.equal(saved.pending,false);assert.equal(saved.messageId,message);assert.equal(sent,1);assert.equal(edited,0);
+});
+
+test('nested media default downloader uses original CDN only, fixed public headers, no redirects and exact byte cap',async()=>{
+ const f=nestedGalleryFixture(),old=globalThis.fetch;let calls=0;
+ try{
+  globalThis.fetch=async(url,init)=>{
+   calls++;assert.equal(String(url),f.actual.components[0].components[0].items[0].media.url);
+   assert.equal(init.redirect,'error');assert.equal(init.headers['User-Agent'],'Mozilla/5.0');assert.equal(init.headers.Referer,'https://discord.com/');assert.equal(init.headers.Authorization,undefined);
+   return new Response(calls===1?f.image.data:Buffer.concat([f.image.data,Buffer.from([1])]));
+  };
+  assert.equal(await liveCardMatches(f.actual,f.payload,f.image,nestedContext),true);
+  await assert.rejects(liveCardMatches(f.actual,f.payload,f.image,nestedContext),/exceeds expected size/);
+  assert.equal(calls,2);
+ }finally{globalThis.fetch=old;}
 });

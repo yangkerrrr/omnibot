@@ -26,9 +26,9 @@ export async function inspectRestCardTarget(rest:CardRest,target:Target){return 
 function canonical(m:any,target:Target,marker:string){const outer=m.components?.length===1?m.components[0]:null;const last=outer?.type===17?outer.components?.at(-1):null;return m.author?.id===target.appId&&m.channel_id===target.channelId&&(!m.guild_id||m.guild_id===target.guildId)&&(m.flags&32768)===32768&&last?.type===10&&last.content===marker;}
 export function restCardTransport(rest:CardRest,value:Target):CardTransport{
  const target=validateTarget(value),validate=async()=>{if((await inspect(rest,target)).aclHash!==target.aclHash)throw Error('Card audience changed; inspect and approve again');};
- const get=async(id:string,marker:string)=>{await validate();const m=await rest.get(`/channels/${target.channelId}/messages/${id}`);if(!canonical(m,target,marker))throw Error('Card ownership or marker mismatch');return m;};
+ const get=async(id:string,marker:string)=>{await validate();const m=await rest.get(`/channels/${target.channelId}/messages/${id}`);if(m.id!==id||!canonical(m,target,marker))throw Error('Card ownership or marker mismatch');return m;};
  const options=(payload:CardPayload,image?:CardImage)=>({body:payload,...(image?{files:[{data:image.data,name:image.filename,contentType:'image/png'}]}:{})});
- return {target,validate,verify:async(id,marker)=>{await get(id,marker);},matches:async(id,marker,payload,image)=>{const m=await get(id,marker);return liveCardMatches(m,payload,image);},find:async marker=>{
+ return {target,validate,verify:async(id,marker)=>{await get(id,marker);},matches:async(id,marker,payload,image)=>{const m=await get(id,marker);return liveCardMatches(m,payload,image,{channelId:target.channelId,messageId:id});},find:async marker=>{
   await validate();let before:string|undefined;const found:string[]=[];
   for(let page=0;page<50;page++){const query=new URLSearchParams({limit:'100',...(before?{before}:{})});const batch=await rest.get(`/channels/${target.channelId}/messages`,{query});if(!Array.isArray(batch)||batch.length>100)throw Error('Invalid message history');for(const m of batch)if(canonical(m,target,marker))found.push(m.id);if(found.length>1)throw Error('Duplicate card markers');if(batch.length<100)return found[0]??null;before=batch.at(-1)?.id;}
   throw Error('History scan incomplete');

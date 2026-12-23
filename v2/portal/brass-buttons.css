@@ -1,0 +1,163 @@
+/* Original web interpretation of WeCreateCore's BrassWorkbench copper accent.
+   No Createrington source or assets are used. Keep component styling separate
+   from dashboard layout so the same classes can be reused on future pages. */
+:root {
+  --brass-ink: #1e1916;
+  --brass-ink-soft: #383838;
+  --brass-copper: #e28941;
+  --brass-copper-hover: #f6a657;
+  --brass-copper-edge: #a5582b;
+  --brass-copper-shadow: #58311d;
+  --brass-paper: #f2e8d5;
+}
+
+/* Native BrassUI's compact keycap language: square silhouette, bright top
+   rim, darker bottom lip, and a small mechanical press instead of a glow. */
+.brass-button,
+.primary,
+.subtle {
+  --brass-top: #34302b;
+  --brass-bottom: #24211f;
+  --brass-border: #696058;
+  --brass-lip: #151311;
+  --brass-label: var(--brass-paper);
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 34px;
+  padding: 8px 13px;
+  border: 1px solid var(--brass-border);
+  border-radius: 2px;
+  background: linear-gradient(180deg, var(--brass-top), var(--brass-bottom));
+  box-shadow: inset 0 1px 0 #ffffff29, inset 1px 0 0 #ffffff0b, 0 3px 0 var(--brass-lip);
+  color: var(--brass-label);
+  font: 650 11px/1.2 'Geist Mono', monospace;
+  letter-spacing: .01em;
+  text-align: center;
+  text-decoration: none;
+  text-shadow: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 90ms linear, border-color 90ms linear, box-shadow 90ms linear, transform 90ms linear;
+}
+
+.brass-button:hover:not(:disabled),
+.primary:hover:not(:disabled),
+.subtle:hover:not(:disabled) {
+  --brass-top: #484039;
+  --brass-bottom: #302a25;
+  --brass-border: #a88966;
+  filter: none;
+  transform: translateY(-1px);
+}
+
+.brass-button:active:not(:disabled),
+.primary:active:not(:disabled),
+.subtle:active:not(:disabled) {
+  --brass-top: #26211e;
+  --brass-bottom: #332b25;
+  transform: translateY(2px);
+  box-shadow: inset 0 2px 3px #00000066, 0 1px 0 var(--brass-lip);
+}
+
+.brass-button--primary,
+.primary {
+  --brass-top: #f1a45a;
+  --brass-bottom: var(--brass-copper);
+  --brass-border: #f7bb78;
+  --brass-lip: var(--brass-copper-shadow);
+  --brass-label: var(--brass-ink);
+  box-shadow: inset 0 1px 0 #ffdfaa, inset 1px 0 0 #ffe6be55, 0 3px 0 var(--brass-lip);
+}
+
+.brass-button--primary:hover:not(:disabled),
+.primary:hover:not(:disabled) {
+  --brass-top: #ffbb73;
+  --brass-bottom: var(--brass-copper-hover);
+  --brass-border: #ffcf94;
+  background: linear-gradient(180deg, var(--brass-top), var(--brass-bottom));
+  box-shadow: inset 0 1px 0 #ffebc5, 0 4px 0 var(--brass-lip);
+}
+
+.brass-button--primary:active:not(:disabled),
+.primary:active:not(:disabled) {
+  --brass-top: #c97732;
+  --brass-bottom: #e18b43;
+  --brass-border: var(--brass-copper-edge);
+  box-shadow: inset 0 2px 3px #5b301d88, 0 1px 0 var(--brass-lip);
+}
+
+.brass-button--secondary,
+.subtle {
+  --brass-top: #332a23;
+  --brass-bottom: #211d1a;
+  --brass-border: #76543a;
+  --brass-lip: #100f0d;
+  --brass-label: #f6dcbd;
+}
+.brass-button--secondary:hover:not(:disabled),
+.subtle:hover:not(:disabled) {
+  --brass-top: #483426;
+  --brass-bottom: #2f231c;
+  --brass-border: var(--brass-copper);
+  color: #fff0d9;
+  background: linear-gradient(180deg, var(--brass-top), var(--brass-bottom));
+}
+
+.brass-button:focus-visible,
+.primary:focus-visible,
+.subtle:focus-visible,
+.icon-btn:focus-visible,
+.sidebar nav>button:focus-visible,
+.filters button:focus-visible,
+.text-link:focus-visible,
+.route-edit:focus-visible {
+  outline: 2px solid var(--brass-copper-hover);
+  outline-offset: 3px;
+}
+
+.brass-button:disabled,
+.primary:disabled,
+.subtle:disabled,
+.brass-button[aria-disabled='true'] {
+  opacity: .48;
+  cursor: not-allowed;
+  filter: saturate(.45);
+  transform: none;
+  box-shadow: inset 0 1px 0 #ffffff14, 0 2px 0 #151311;
+}
+
+.brass-button--small,
+.tiny { min-height: 27px; }
+
+/* Smaller controls use the same copper rim without changing their layout. */
+.icon-btn,
+.filters button,
+.sidebar nav>button {
+  border-radius: 2px;
+}
+.icon-btn:hover,
+.filters button:hover,
+.sidebar nav>button:hover {
+  border-color: #76543a;
+  background: #30251c;
+  color: #f6dcbd;
+}
+.filters button.selected,
+.sidebar nav>button.active {
+  border-color: var(--brass-copper-edge);
+  background: #432719;
+  color: #ffe0b4;
+  box-shadow: inset 2px 0 0 var(--brass-copper);
+}
+.sidebar nav>button.active svg,
+.text-link,
+.route-edit { color: var(--brass-copper); }
+.text-link:hover:not(:disabled),
+.route-edit:hover:not(:disabled) { color: var(--brass-copper-hover); }
+
+@media (prefers-reduced-motion: reduce) {
+  .brass-button, .primary, .subtle { transition: none; }
+}

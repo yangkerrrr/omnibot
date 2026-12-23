@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Activity, Archive, ArrowDownToLine, Bell, BookOpen, Boxes, Check, ChevronDown, CircleHelp, Clock3, Command, ExternalLink, FileText, Filter, Gift, Inbox, LayoutDashboard, LogOut, Plus, RefreshCw, Search, Settings, Shield, SlidersHorizontal, Sparkles, Ticket, Users, Workflow, X } from 'lucide-react';
 import './style.css';
+import './brass-buttons.css';
 import { Server } from 'lucide-react';
 import { MinecraftPage, type MinecraftState } from './Minecraft';
 

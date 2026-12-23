@@ -44,8 +44,8 @@ export function cardPayload(value:Card,image?:CardImage,status?:string):CardPayl
  parts.push({type:10,content:cardMarker(card.key)});
  return {flags:32768,components:[{type:17,accent_color:0xe28941,components:parts}],allowed_mentions:{parse:[]},...(image?{attachments:[{id:'0',filename:image.filename,description:image.alt}]}:{})};
 }
-export function statusCopy(input:{botReady:boolean;connected?:boolean;lastSync?:number;online?:number;max?:number},now=Date.now()):string{
- const lines=[`Last observed OmniBot: ${input.botReady?'connected to Discord':'connection unavailable'}`];
+export function statusCopy(input:{botReady?:boolean;connected?:boolean;lastSync?:number;online?:number;max?:number},now=Date.now()):string{
+ const lines=[`Last observed OmniBot: ${input.botReady===true?'connected to Discord':input.botReady===false?'connection unavailable':'unknown (runtime observation unavailable)'}`];
  const fresh=input.connected===true&&Number.isFinite(input.lastSync)&&now-input.lastSync!>=0&&now-input.lastSync!<15_000;
  if(fresh){lines.push('Last observed Minecraft: authenticated bridge heartbeat');if(Number.isSafeInteger(input.online)&&Number.isSafeInteger(input.max)&&input.online!>=0&&input.max!>=input.online!)lines.push(`Players at observation: ${input.online} / ${input.max}`);}else lines.push('Minecraft: unknown (no recent verified heartbeat)');
  lines.push(`Observation time: <t:${Math.floor(now/1000)}:F> (<t:${Math.floor(now/1000)}:R>). This is not a continuous availability guarantee.`);return lines.join('\n');

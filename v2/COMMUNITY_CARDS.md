@@ -14,7 +14,8 @@ Original, reusable OmniBot channel cards: Rules, Verify, How to Join, Status and
    - `COMMUNITY_CARDS_APPROVALS_JSON`: object mapping each key to the reviewed content/audience/image hash
    - `DISCORD_GUILD_ID`, `DISCORD_CLIENT_ID`: must match every pin
 4. Run `npm run build`, then `node scripts/community-card.mjs preview rules`. Preview is offline, creates no Discord message and returns the V2 JSON plus approval hash. Show the artwork/copy/CTA and audience to the owner before putting its hash in private configuration. Do not approve placeholder rules or speculative claims.
-5. Only after approval set `COMMUNITY_CARDS_PUBLISH_ENABLED=true`, and run `node scripts/community-card.mjs create rules` for the explicitly approved initial card. Use `publish rules` only for later refreshes. No arbitrary destination argument is supported. Bot authentication stays in `DISCORD_TOKEN`; the CLI never prints it.
+5. Run `node scripts/community-card.mjs validate rules` to recheck exact app/guild/channel, bot permissions and approved audience read-only. The CLI uses REST only: no second Gateway connection, command registration, database or background sweeps.
+6. Only after approval set `COMMUNITY_CARDS_PUBLISH_ENABLED=true`, and run `node scripts/community-card.mjs create rules` for the explicitly approved initial card. Use `publish rules` only for later refreshes. No arbitrary destination argument is supported. Bot authentication stays in `DISCORD_TOKEN`; the CLI never prints it.
 
 V2 messages use flag 32768, Media Gallery `attachment://` PNGs, Text Displays, separators, link buttons and `allowed_mentions: {parse: []}`. There are no embeds, legacy content fields, mass mentions or DMs.
 
@@ -24,7 +25,7 @@ Each guild/card has a durable state file bound to the exact channel and bot, wit
 
 Set `COMMUNITY_CARDS_STATUS_ENABLED=true` only after the initial approved Status card exists. The running bot refreshes that same message each minute. It reports Discord readiness and the existing authenticated Minecraft bridge heartbeat. Missing/stale heartbeat means **unknown**, not an invented offline result. Player counts appear only when fresh and valid. The status sweep cannot create its first message or republish a deleted one.
 
-The standalone CLI does not know the running bot's in-memory Minecraft heartbeat. Its initial Status copy should say that live observations are pending. The subsequent in-process status sweep adds verified observations.
+The standalone REST CLI does not know the running bot's Gateway readiness or in-memory Minecraft heartbeat. Its initial Status says unknown, not online/offline. The subsequent in-process status sweep adds verified observations.
 
 ## Welcome boundary
 

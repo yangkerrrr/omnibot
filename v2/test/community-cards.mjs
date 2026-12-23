@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {CommunityCardPublisher,validateCard,validateTarget,approvalHash,cardPayload,cardMarker,statusCopy,unsupportedDirectorySync} from '../src/bot/community-cards.ts';
 import {audienceHash,cardSettings,inspectCardTarget,discordCardTransport} from '../src/bot/community-cards-discord.ts';
+import {inspectRestCardTarget,restCardTransport} from '../src/bot/community-cards-rest.ts';
 const guild='100000000000000001',channel='100000000000000002',app='100000000000000003',message='100000000000000004';
 const target={guildId:guild,channelId:channel,appId:app,type:0,aclHash:'a'.repeat(64)};
 const card={key:'rules',title:'Community rules',body:'Owner-reviewed policy.',sections:[{heading:'Read first',body:'This is synthetic fixture copy.'}],buttons:[{label:'Read more',url:'https://example.test/rules'}]};
@@ -105,4 +106,26 @@ test('Linux durability failures cannot be ignored as Windows directory sync limi
 
 test('unexpected nonce-recovered message cannot clear pending intent',async()=>{
  const f=await fixture();f.transport.send=async()=>message;await assert.rejects(f.publisher.publish(card,f.transport,f.options),/absent/);assert.equal(JSON.parse(await readFile(f.path)).pending,true);
+});
+
+test('REST-only validation pins identity, guild, permissions and exact audience without writes',async()=>{
+ const roles=[{id:guild,permissions:'0'},{id:'100000000000000005',permissions:'8'}];
+ const ch={id:channel,guild_id:guild,type:0,parent_id:null,permission_overwrites:[]};let writes=0;const routes=[];
+ const rest={get:async path=>{routes.push(path);if(path==='/users/@me')return{id:app,bot:true};if(path==='/oauth2/applications/@me')return{id:app};if(path===`/channels/${channel}`)return ch;if(path.endsWith('/roles'))return roles;if(path.includes('/members/'))return{user:{id:app},roles:[roles[1].id]};throw Error('Unexpected GET');},post:async()=>{writes++;},patch:async()=>{writes++;}};
+ const pin=await inspectRestCardTarget(rest,target);await restCardTransport(rest,pin).validate();assert.equal(writes,0);assert.ok(routes.every(p=>!p.includes('/commands')));
+ ch.permission_overwrites.push({id:guild,type:0,allow:'0',deny:'1024'});await assert.rejects(restCardTransport(rest,pin).validate(),/audience/);
+ ch.guild_id='100000000000000999';await assert.rejects(inspectRestCardTarget(rest,target),/destination/);ch.guild_id=guild;
+ roles[1].permissions='0';await assert.rejects(inspectRestCardTarget(rest,target),/permissions/);assert.equal(writes,0);
+});
+
+test('REST sends V2 nonce-enforced multipart and replaces only owned marked message',async()=>{
+ const ch={id:channel,guild_id:guild,type:0,parent_id:null,permission_overwrites:[]};const roles=[{id:guild,permissions:'8'}];let post,patch;
+ const payload=cardPayload(card);let m={id:message,channel_id:channel,author:{id:app},flags:32768,components:payload.components};
+ const rest={get:async path=>{if(path==='/users/@me')return{id:app,bot:true};if(path==='/oauth2/applications/@me')return{id:app};if(path===`/channels/${channel}`)return ch;if(path.endsWith('/roles'))return roles;if(path.includes('/members/'))return{user:{id:app},roles:[]};if(path.endsWith(`/messages/${message}`))return m;if(path.endsWith('/messages'))return[m];throw Error('Unexpected GET');},post:async(path,o)=>{post=o;return{id:message};},patch:async(path,o)=>{patch=o;return m;}};
+ const transport=restCardTransport(rest,await inspectRestCardTarget(rest,target));assert.equal(await transport.find(cardMarker('rules')),message);await transport.send(payload,undefined,'a'.repeat(24));assert.equal(post.body.enforce_nonce,true);assert.deepEqual(post.body.allowed_mentions,{parse:[]});
+ await transport.edit(message,payload);assert.deepEqual(patch.body.attachments,[]);m={...m,author:{id:'100000000000000999'}};patch=null;await assert.rejects(transport.edit(message,payload),/ownership/);assert.equal(patch,null);
+});
+
+test('standalone status does not equate REST access with Gateway or game health',()=>{
+ const copy=statusCopy({},100000);assert.match(copy,/OmniBot: unknown/);assert.match(copy,/Minecraft: unknown/);assert.doesNotMatch(copy,/Players at observation/);
 });

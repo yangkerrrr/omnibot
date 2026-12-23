@@ -34,3 +34,16 @@ The initial Welcome card is static and owner-approved. Dynamic per-member welcom
 All publishing and status refresh are disabled unless explicitly configured. The module does not change channel access, assign roles, create invites, or enforce a verification gate.
 
 API reference: https://docs.discord.com/developers/components/reference
+
+## Approved dynamic Status artwork
+
+Use the existing approved Status manifest entry and its separately approved static base image as before. Set these **additional private** pins before rendering or refreshing the live Status card:
+
+- COMMUNITY_CARDS_STATUS_BACKGROUND: path to the reviewed 1600×900 PNG background, mounted in persistent data (the renderer never downloads artwork).
+- COMMUNITY_CARDS_STATUS_TEMPLATE_APPROVAL: the exact statusTemplateApproval returned by the compiled CLI preview command. It binds the approved base content, destination, static artwork, renderer version/source and background bytes. Re-review and regenerate after changing any of them.
+
+Run npm run build and node scripts/community-card.mjs preview status with the configured background to obtain the template approval hash **without writing to Discord**. Use the compiled CLI from the build to be deployed, not a tsx source import, when computing the pin. Review the rendered samples with the owner. CLI initial create/publish uses UNKNOWN runtime observations; it does not treat REST availability or a public health URL as a heartbeat. Running OmniBot uses only the in-process authenticated bridge observation and Gateway readiness; missing or stale observations remain unknown. Image and accessible copy use the same normalized snapshot, including last known heartbeat and observation time (SAST), and explicitly distinguish bridge health from game uptime.
+
+A separate persistent 60-second mutation cap applies to Status creates/edits across operator and runtime processes. Each attempted edit first saves its intended hash and timestamp; the previous confirmed hash and message ID remain intact until fresh Discord ownership, components and exact CDN attachment contents are verified. A verified identical payload is a no-op, even after an ambiguous response or restart. Failed edits retain a durable pending intent and cooldown; a crash with uncertain edit timing waits a conservative additional minute on recovery. Never delete or recreate the card to repair a failed edit. The current approved payload can be reapplied to the same message after cooldown; stale locks still require manual reconciliation. If Discord CDN verification is unavailable, the operation fails closed rather than trusting saved hashes or filenames.
+
+All other community card keys retain their existing static approval and explicit-create rules. Dynamic status is disabled without the background/template approval configuration and the existing publication enable.

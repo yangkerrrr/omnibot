@@ -11,7 +11,7 @@ const target={guildId:guild,channelId:channel,appId:app,type:0,aclHash:'a'.repea
 const card={key:'rules',title:'Community rules',body:'Owner-reviewed policy.',sections:[{heading:'Read first',body:'This is synthetic fixture copy.'}],buttons:[{label:'Read more',url:'https://example.test/rules'}]};
 async function fixture(){
  const dir=await mkdtemp(join(tmpdir(),'omnibot-cards-test-'));const messages=new Set();const calls={send:0,edit:0,verify:0,validate:0};
- const transport={target,validate:async()=>{calls.validate++;},find:async()=>messages.has(message)?message:null,verify:async id=>{calls.verify++;if(!messages.has(id))throw Error('Message absent');},send:async(p,image,nonce)=>{calls.send++;assert.equal(p.flags,32768);assert.deepEqual(p.allowed_mentions,{parse:[]});assert.match(nonce,/^[a-f0-9]{24}$/);messages.add(message);return message;},edit:async()=>{calls.edit++;}};
+ const transport={target,validate:async()=>{calls.validate++;},find:async()=>messages.has(message)?message:null,verify:async id=>{calls.verify++;if(!messages.has(id))throw Error('Message absent');},matches:async()=>false,send:async(p,image,nonce)=>{calls.send++;assert.equal(p.flags,32768);assert.deepEqual(p.allowed_mentions,{parse:[]});assert.match(nonce,/^[a-f0-9]{24}$/);messages.add(message);return message;},edit:async()=>{calls.edit++;}};
  const options={approvedHash:approvalHash(card,target),allowCreate:true};
  return {dir,transport,calls,messages,options,publisher:new CommunityCardPublisher(dir),path:join(dir,`${guild}-rules.json`)};
 }

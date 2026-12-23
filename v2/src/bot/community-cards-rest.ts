@@ -1,5 +1,7 @@
 import { PermissionFlagsBits, PermissionsBitField } from 'discord.js';
-import { audienceHash, cardSettings, loadCard } from './community-cards-discord.js';
+import { liveCardMatches } from './card-live-match.js';
+import type { StatusSnapshot } from './status-card-renderer.js';
+import { audienceHash, cardSettings, loadCard, statusTemplateOptions } from './community-cards-discord.js';
 import { CARD_KEYS, CommunityCardPublisher, validateTarget, type Target, type CardTransport, type CardPayload, type CardImage, type CardKey } from './community-cards.js';
 
 /** Operator REST transport only: no Gateway login, command registration or background handlers. */
@@ -26,7 +28,7 @@ export function restCardTransport(rest:CardRest,value:Target):CardTransport{
  const target=validateTarget(value),validate=async()=>{if((await inspect(rest,target)).aclHash!==target.aclHash)throw Error('Card audience changed; inspect and approve again');};
  const get=async(id:string,marker:string)=>{await validate();const m=await rest.get(`/channels/${target.channelId}/messages/${id}`);if(!canonical(m,target,marker))throw Error('Card ownership or marker mismatch');return m;};
  const options=(payload:CardPayload,image?:CardImage)=>({body:payload,...(image?{files:[{data:image.data,name:image.filename,contentType:'image/png'}]}:{})});
- return {target,validate,verify:async(id,marker)=>{await get(id,marker);},find:async marker=>{
+ return {target,validate,verify:async(id,marker)=>{await get(id,marker);},matches:async(id,marker,payload,image)=>{const m=await get(id,marker);return liveCardMatches(m,payload,image);},find:async marker=>{
   await validate();let before:string|undefined;const found:string[]=[];
   for(let page=0;page<50;page++){const query=new URLSearchParams({limit:'100',...(before?{before}:{})});const batch=await rest.get(`/channels/${target.channelId}/messages`,{query});if(!Array.isArray(batch)||batch.length>100)throw Error('Invalid message history');for(const m of batch)if(canonical(m,target,marker))found.push(m.id);if(found.length>1)throw Error('Duplicate card markers');if(batch.length<100)return found[0]??null;before=batch.at(-1)?.id;}
   throw Error('History scan incomplete');
@@ -34,8 +36,8 @@ export function restCardTransport(rest:CardRest,value:Target):CardTransport{
   const marker=payload.components[0]?.components?.at(-1)?.content;if(!CARD_KEYS.some(key=>marker===`-# OmniBot community-card:${key}`))throw Error('Missing card marker');await get(id,marker);await rest.patch(`/channels/${target.channelId}/messages/${id}`,options({...payload,attachments:payload.attachments??[]},image));
  }};
 }
-export async function publishRestCard(rest:CardRest,key:CardKey,options:{env?:NodeJS.ProcessEnv;allowCreate?:boolean;status?:string}={}){
+export async function publishRestCard(rest:CardRest,key:CardKey,options:{env?:NodeJS.ProcessEnv;allowCreate?:boolean;status?:string;statusSnapshot?:StatusSnapshot}={}){
  const env=options.env??process.env;if(env.COMMUNITY_CARDS_PUBLISH_ENABLED!=='true')throw Error('Card publication disabled');
  const s=cardSettings(env),{card,image}=await loadCard(key,s),target=s.targets[key];if(!target)throw Error('Target not pinned');
- return new CommunityCardPublisher(s.state).publish(card,restCardTransport(rest,target),{approvedHash:s.approvals[key]??'',image,allowCreate:options.allowCreate,status:options.status});
+ return new CommunityCardPublisher(s.state).publish(card,restCardTransport(rest,target),{approvedHash:s.approvals[key]??'',image,allowCreate:options.allowCreate,status:options.status,dynamicStatus:await statusTemplateOptions(key,s,options.statusSnapshot)});
 }

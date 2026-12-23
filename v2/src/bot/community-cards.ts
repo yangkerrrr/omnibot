@@ -2,15 +2,16 @@ import { createHash, randomBytes } from 'node:crypto';
 import { mkdir, open, readFile, rename, rm, stat } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { isIP } from 'node:net';
+import { renderStatusPng, statusTemplateHash, type StatusSnapshot } from './status-card-renderer.js';
 
 export const CARD_KEYS=['rules','verify','how-to-join','status','welcome'] as const;
 export type CardKey=typeof CARD_KEYS[number];
 export type Card={key:CardKey;title:string;body:string;sections?:{heading:string;body:string}[];image?:{filename:string;alt:string};buttons?:{label:string;url:string}[]};
 export type CardImage={filename:string;data:Buffer;alt:string};
 export type Target={guildId:string;channelId:string;appId:string;type:0|5;aclHash:string};
-export type CardState={version:1;key:CardKey;guildId:string;channelId:string;appId:string;messageId:string|null;hash:string|null;pending:boolean};
+export type CardState={version:1;key:CardKey;guildId:string;channelId:string;appId:string;messageId:string|null;hash:string|null;pending:boolean;lastMutationAt?:number;pendingHash?:string;retryNotBefore?:number};
 export type CardPayload={flags:32768;components:any[];allowed_mentions:{parse:[]};attachments?:{id:string;filename:string;description:string}[]};
-export type CardTransport={target:Target;validate():Promise<void>;find(marker:string):Promise<string|null>;verify(id:string,marker:string):Promise<void>;send(payload:CardPayload,image:CardImage|undefined,nonce:string):Promise<string>;edit(id:string,payload:CardPayload,image:CardImage|undefined):Promise<void>};
+export type CardTransport={target:Target;validate():Promise<void>;find(marker:string):Promise<string|null>;verify(id:string,marker:string):Promise<void>;matches?(id:string,marker:string,payload:CardPayload,image:CardImage|undefined):Promise<boolean>;send(payload:CardPayload,image:CardImage|undefined,nonce:string):Promise<string>;edit(id:string,payload:CardPayload,image:CardImage|undefined):Promise<void>};
 const snowflake=(v:unknown):v is string=>typeof v==='string'&&/^\d{17,20}$/.test(v);
 const hash=(v:string|Buffer)=>createHash('sha256').update(v).digest('hex');
 function object(v:unknown):Record<string,any>{if(!v||typeof v!=='object'||Array.isArray(v))throw Error('Invalid card object');return v as Record<string,any>;}
@@ -58,14 +59,25 @@ async function save(path:string,value:CardState){
 }
 async function readState(path:string):Promise<CardState|null>{
  let v:any;try{v=JSON.parse(await readFile(path,'utf8'));}catch(e){if((e as NodeJS.ErrnoException).code==='ENOENT')return null;throw Error('Card state unreadable; refusing replacement');}
- if(v?.version!==1||!CARD_KEYS.includes(v.key)||!snowflake(v.guildId)||!snowflake(v.channelId)||!snowflake(v.appId)||!(v.messageId===null||snowflake(v.messageId))||!(v.hash===null||typeof v.hash==='string'&&/^[a-f0-9]{64}$/.test(v.hash))||typeof v.pending!=='boolean'||v.messageId===null&&!v.pending)throw Error('Invalid card state; refusing replacement');return v;
+ if(v?.version!==1||!CARD_KEYS.includes(v.key)||!snowflake(v.guildId)||!snowflake(v.channelId)||!snowflake(v.appId)||!(v.messageId===null||snowflake(v.messageId))||!(v.hash===null||typeof v.hash==='string'&&/^[a-f0-9]{64}$/.test(v.hash))||typeof v.pending!=='boolean'||v.retryNotBefore!==undefined&&(!v.pending||!Number.isSafeInteger(v.retryNotBefore)||v.retryNotBefore<0)||v.lastMutationAt!==undefined&&(!Number.isSafeInteger(v.lastMutationAt)||v.lastMutationAt<0)||v.pendingHash!==undefined&&(!v.pending||typeof v.pendingHash!=='string'||!/^[a-f0-9]{64}$/.test(v.pendingHash))||v.messageId===null&&!v.pending)throw Error('Invalid card state; refusing replacement');return v;
 }
 /** Durable intent + exclusive process lock. A stale lock or ambiguous send fails closed. */
 export class CommunityCardPublisher{
- constructor(readonly stateDirectory:string){}
- async publish(card:Card,transport:CardTransport,options:{approvedHash:string;image?:CardImage;status?:string;updateOnly?:boolean;allowCreate?:boolean}):Promise<'created'|'updated'|'unchanged'>{
+ constructor(readonly stateDirectory:string,private readonly now:()=>number=Date.now){}
+ async publish(card:Card,transport:CardTransport,options:{approvedHash:string;image?:CardImage;status?:string;updateOnly?:boolean;allowCreate?:boolean;dynamicStatus?:{snapshot:StatusSnapshot;background:Buffer;approvedTemplateHash:string}}):Promise<'created'|'updated'|'unchanged'|'deferred'>{
   card=validateCard(card);const target=validateTarget(transport.target);if(options.approvedHash!==approvalHash(card,target,options.image))throw Error('Card content/destination has not been approved');
-  const payload=cardPayload(card,options.image,options.status),marker=cardMarker(card.key),contentHash=hash(JSON.stringify(payload)+(options.image?hash(options.image.data):''));
+  if(options.status!==undefined)throw Error('Arbitrary status copy is not approved; use the pinned renderer');
+  let image=options.image,status:string|undefined;
+  const statusCard=card.key==='status';
+  if(options.dynamicStatus){
+   if(!statusCard||status!==undefined||!image||!card.image)throw Error('Dynamic status requires the approved base status image and no arbitrary status copy');
+   const dynamic=options.dynamicStatus;
+   if(dynamic.approvedTemplateHash!==statusTemplateHash(options.approvedHash,dynamic.background))throw Error('Dynamic status template/background has not been approved');
+   const rendered=renderStatusPng(dynamic.snapshot,dynamic.background,this.now());
+   image=rendered.image;status=rendered.status;card={...card,image:{filename:image.filename,alt:image.alt}};
+  }
+  if(statusCard&&!transport.matches)throw Error('Status requires fresh payload verification');
+  const payload=cardPayload(card,image,status),marker=cardMarker(card.key),contentHash=hash(JSON.stringify(payload)+(image?hash(image.data):''));
   const dir=resolve(this.stateDirectory);if(!(await stat(dir)).isDirectory())throw Error('Provision a private persistent card state directory first');const path=join(dir,`${target.guildId}-${card.key}.json`),lock=path+'.lock';
   try{await mkdir(lock,{mode:0o700});}catch{throw Error('Card publication locked; reconcile stale/active writer before retry');}
   try{
@@ -73,14 +85,36 @@ export class CommunityCardPublisher{
    if(state&&(state.key!==card.key||state.guildId!==target.guildId||state.channelId!==target.channelId||state.appId!==target.appId))throw Error('Card state destination mismatch; explicit migration required');
    if(state?.messageId){await transport.verify(state.messageId,marker);// Explicit refresh reapplies approved copy; state hashes alone cannot prove live content.
    }
-   if(!state||state.pending&&!state.messageId){const recovered=await transport.find(marker);if(recovered){if(!snowflake(recovered))throw Error('Invalid recovered message');state={version:1,key:card.key,...target,messageId:recovered,hash:null,pending:false};await save(path,state);}else if(state?.pending||options.updateOnly||!options.allowCreate)throw Error('Previous card absent/uncertain; refusing duplicate or automatic first post');}
+   if(!state||state.pending&&!state.messageId){const recovered=await transport.find(marker);if(recovered){if(!snowflake(recovered))throw Error('Invalid recovered message');state={...state,version:1,key:card.key,...target,messageId:recovered,hash:state?.hash??null,pending:state?.pending??false};await save(path,state);}else if(state?.pending||options.updateOnly||!options.allowCreate)throw Error('Previous card absent/uncertain; refusing duplicate or automatic first post');}
    await transport.validate();
-   if(state?.messageId){await transport.verify(state.messageId,marker);await transport.edit(state.messageId,payload,options.image);await save(path,{...state,hash:contentHash,pending:false});return 'updated';}
-   state={version:1,key:card.key,guildId:target.guildId,channelId:target.channelId,appId:target.appId,messageId:null,hash:null,pending:true};await save(path,state);
+   if(state?.messageId){
+    const id=state.messageId;await transport.verify(id,marker);
+    if(statusCard){
+     // Fresh ownership AND exact live content check; saved hashes cannot authorize a no-op.
+     if(await transport.matches!(id,marker,payload,image)){
+      if(state.pending||state.hash!==contentHash||state.lastMutationAt===undefined){const {pendingHash:_pending,retryNotBefore:_retry,...prior}=state;await save(path,{...prior,hash:contentHash,pending:false,...(state.pending||state.lastMutationAt===undefined?{lastMutationAt:this.now()}:{})});}
+      return 'unchanged';
+     }
+     // A failed/ambiguous edit also consumes this durable rate-limit slot.
+     if(state.lastMutationAt===undefined&&!state.pending){await save(path,{...state,lastMutationAt:this.now()});return 'deferred';}
+     if(state.pending&&state.retryNotBefore===undefined){await save(path,{...state,lastMutationAt:this.now(),retryNotBefore:this.now()+60_000});return 'deferred';}
+     if((state.lastMutationAt!==undefined&&this.now()-state.lastMutationAt<60_000)||(state.retryNotBefore!==undefined&&this.now()<state.retryNotBefore))return 'deferred';
+     const {retryNotBefore:_retry,...prior}=state;
+     state={...prior,pending:true,pendingHash:contentHash,lastMutationAt:this.now()};await save(path,state);
+    }
+    try{
+     await transport.edit(id,payload,image);
+     if(statusCard&&!await transport.matches!(id,marker,payload,image))throw Error('Status edit could not be verified; saved pending intent retained');
+    }catch(error){if(statusCard)await save(path,{...state,lastMutationAt:this.now(),retryNotBefore:this.now()+60_000});throw error;}
+    const {pendingHash:_pending,retryNotBefore:_retry,...prior}=state;
+    await save(path,{...prior,hash:contentHash,pending:false,...(statusCard?{lastMutationAt:this.now()}:{})});return 'updated';
+   }
+   state={version:1,key:card.key,guildId:target.guildId,channelId:target.channelId,appId:target.appId,messageId:null,hash:null,pending:true,...(statusCard?{lastMutationAt:this.now(),pendingHash:contentHash}:{})};await save(path,state);
    const nonce=createHash('sha256').update(`${target.guildId}:${target.channelId}:${card.key}`).digest('hex').slice(0,24);
-   const id=await transport.send(payload,options.image,nonce);if(!snowflake(id))throw Error('Send outcome uncertain');
+   const id=await transport.send(payload,image,nonce);if(!snowflake(id))throw Error('Send outcome uncertain');
    await transport.verify(id,marker);
-   await save(path,{...state,messageId:id,hash:contentHash,pending:false});return 'created';
+   if(statusCard&&!await transport.matches!(id,marker,payload,image))throw Error('Status creation could not be verified; saved pending intent retained');
+   const {pendingHash:_pending,retryNotBefore:_retry,...prior}=state;await save(path,{...prior,messageId:id,hash:contentHash,pending:false,...(statusCard?{lastMutationAt:this.now()}:{})});return 'created';
   }finally{await rm(lock,{recursive:true});}
  }
 }

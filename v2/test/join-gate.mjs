@@ -27,7 +27,7 @@ async function fixture(t, changes={}, options={}){
    assert.equal(init.body.get('grant_type'),'authorization_code');
    if(changes.exchangeThrows)throw Error('sensitive '+access+' '+env.DISCORD_TOKEN);
    if(changes.exchangeFailure)return json(changes.exchangeError??{},400);
-   return json({access_token:changes.missingAccess?undefined:access,refresh_token:refresh,token_type:'Bearer',scope:changes.tokenScope??'identify guilds.join'});
+   return json({access_token:changes.missingAccess?undefined:access,refresh_token:refresh,token_type:'Bearer',scope:changes.tokenScope===undefined?'identify guilds.join':changes.tokenScope});
   }
   if(path==='/oauth2/token/revoke'){state.revoked++;throw Error('shared OAuth authorization must never be revoked');}
   if(path==='/oauth2/@me'){
@@ -165,7 +165,7 @@ for(const [name,changes] of Object.entries({
   'wrong authorization application':{app:'100000000000000006'},
   'wrong bot application':{botApp:'100000000000000007'},
  'wrong grant scopes':{grantScopes:['identify']},
- 'extra token scope':{tokenScope:'identify guilds.join email'},
+ 'missing required token scope':{tokenScope:'identify'},
  'mismatched user':{grantUser:'100000000000000003'},
   'wrong guild':{guild:'100000000000000008'},
  'role elevated permissions':{rolePermissions:'8'},
@@ -267,8 +267,8 @@ for(const [label,changes,stage,code] of [
  ['HTTP exchange failure',{exchangeFailure:true,exchangeError:{error:'invalid_client',error_description:access,access_token:access}},'exchange','invalid_client'],
  ['unrecognized error payload',{exchangeFailure:true,exchangeError:{error:access,message:refresh}},'exchange',undefined],
  ['transport exception',{exchangeThrows:true},'exchange',undefined],
- ['scope mismatch',{tokenScope:'identify'},'token_scopes',undefined],
- ['grant scope mismatch',{grantScopes:['identify']},'authorization_scopes',undefined],
+ ['scope mismatch',{tokenScope:'identify'},'token_scopes_missing',undefined],
+ ['grant scope mismatch',{grantScopes:['identify']},'authorization_scopes_missing',undefined],
  ['role validation',{rolePermissions:'8'},'role_target',undefined],
  ['role write failure',{roleFailure:true},'role_grant',undefined]
 ])test('privacy-safe diagnostic: '+label,async t=>{
@@ -279,4 +279,19 @@ for(const [label,changes,stage,code] of [
  assert.deepEqual(Object.keys(d).filter(k=>!['event','incident','stage','status','code'].includes(k)),[]);
  const serialized=JSON.stringify(d)+html;
  for(const secret of [access,refresh,env.DISCORD_TOKEN,env.DISCORD_OAUTH_CLIENT_SECRET,'synthetic-code',user])assert.ok(!serialized.includes(secret));
+});
+
+test('shared application scope superset is accepted but never requested or used',async t=>{
+ const f=await fixture(t,{tokenScope:'email guilds.join identify openid',grantScopes:['identify','email','openid','guilds.join']});
+ const {html}=await f.flow();assert.match(html,/You.re in/);assert.equal(f.diagnostics.length,0);
+ assert.equal(f.state.joined,1);assert.equal(f.state.grants,1);assert.equal(f.state.revoked,0);
+ assert.ok(f.calls.every(call=>!call.path.includes('/connections')&&!call.path.includes('/users/@me/guilds')));
+});
+for(const scope of [null,[],{},['identify','guilds.join',null],'identify,guilds.join','identify guilds.join identify','identify  guilds.join','identify guilds.join\nemail'])test('malformed token scopes remain denied: '+JSON.stringify(scope),async t=>{
+ const f=await fixture(t,{tokenScope:scope});const {html}=await f.flow();
+ assert.doesNotMatch(html,/You.re in/);assert.equal(f.state.joined,0);assert.equal(f.state.grants,0);assert.equal(f.diagnostics[0].stage,'token_scopes_invalid');
+});
+test('extra scopes cannot compensate for missing required canonical grant',async t=>{
+ const f=await fixture(t,{tokenScope:'identify guilds.join email',grantScopes:['identify','email']});
+ assert.doesNotMatch((await f.flow()).html,/You.re in/);assert.equal(f.state.grants,0);assert.equal(f.diagnostics[0].stage,'authorization_scopes_missing');
 });

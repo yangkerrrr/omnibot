@@ -13,10 +13,14 @@ const digest = (value: string) => createHash('sha256').update(value).digest('bas
 const isNonce = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9_-]{43}$/.test(value);
 const snowflake = (value: unknown): value is string => typeof value === 'string' && /^\d{17,20}$/.test(value);
 const same = (a: unknown, b: string) => isNonce(a) && timingSafeEqual(Buffer.from(a), Buffer.from(b));
-function exactScopes(value: unknown) {
-  const scopes = typeof value === 'string' ? value.trim().split(/\s+/) : value;
-  return Array.isArray(scopes) && scopes.length === SCOPE.length && SCOPE.every(scope => scopes.includes(scope));
+function requiredScopes(value: unknown): 'valid'|'invalid'|'missing' {
+  // OAuth scopes are a set. Shared application grants may include extra scopes;
+  // never use those extras, but independently require both needed permissions.
+  const scopes=typeof value==='string'&&value.length<=4096?value.trim().split(' '):value;
+  if(!Array.isArray(scopes)||scopes.length===0||scopes.length>64||scopes.some(scope=>typeof scope!=='string'||scope.length>128||!/^[-.a-zA-Z0-9_:]+$/.test(scope))||new Set(scopes).size!==scopes.length)return 'invalid';
+  return SCOPE.every(scope=>scopes.includes(scope))?'valid':'missing';
 }
+
 type Config = { app: string; guild: string; role: string; secret?: string; bot: string; redirect: URL };
 function loadConfig(env: NodeJS.ProcessEnv): Config | null {
   if (env.DISCORD_JOIN_ENABLED !== 'true') return null;
@@ -77,7 +81,8 @@ class DiscordJoin {
     this.stage='identity_info';
     const user = await this.json('/users/@me',access);
     this.stage='authorization_app';if(grant?.application?.id!==this.config.app)fail();
-    this.stage='authorization_scopes';if(!exactScopes(grant.scopes))fail();
+    const grantScopes=requiredScopes(grant.scopes);
+    this.stage='authorization_scopes_'+grantScopes;if(grantScopes!=='valid')fail();
     this.stage='authorization_expiry';if(!Number.isFinite(Date.parse(grant.expires))||Date.parse(grant.expires)<=Date.now())fail();
     this.stage='identity_match';if(!snowflake(user?.id)||user.id!==grant.user?.id||user.bot===true||grant.user?.bot===true)fail();
     return user.id as string;
@@ -247,7 +252,8 @@ export function registerJoinGate(app: Express, options: Options = {}) {
       if(typeof token?.access_token==='string'&&token.access_token.length>0)access=token.access_token;
       discord.stage='token_shape';
       if(!access||token.token_type?.toLowerCase()!=='bearer')fail();
-      discord.stage='token_scopes';if(!exactScopes(token.scope))fail();
+      const tokenScopes=requiredScopes(token.scope);
+      discord.stage='token_scopes_'+tokenScopes;if(tokenScopes!=='valid')fail();
       user=await discord.user(access);
       if(usersInFlight.has(user))fail();
       usersInFlight.add(user);locked=true;

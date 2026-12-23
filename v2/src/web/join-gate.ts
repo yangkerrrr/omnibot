@@ -29,14 +29,28 @@ function loadConfig(env: NodeJS.ProcessEnv): Config | null {
   } catch { return null; }
 }
 type Result = 'success' | 'pending' | 'denied' | 'failed';
-type Session = { expires: number; csrf: string; state?: string; verifier?: string; result?: Result };
+type Session = { expires: number; csrf: string; state?: string; verifier?: string; result?: Result; incident?: string };
 type Role = { id: string; name: string; managed: boolean; position: number; permissions: string };
 type Member = { user: { id: string; bot?: boolean }; roles: string[]; pending?: boolean };
 type Transport = typeof fetch;
-type Options = { env?: NodeJS.ProcessEnv; fetch?: Transport; now?: () => number; maxSessions?: number; ratePerMinute?: number };
-function fail(): never { throw new Error('Join gate verification failed'); }
+type Diagnostic = { event:'join_gate_failed'; incident:string; stage:string; status?:number; code?:string|number };
+type Options = { diagnostic?: (event:Diagnostic)=>void; env?: NodeJS.ProcessEnv; fetch?: Transport; now?: () => number; maxSessions?: number; ratePerMinute?: number };
+class GateFailure extends Error {
+  constructor(readonly status?:number, readonly code?:string|number) { super('Join gate verification failed'); }
+}
+function fail(): never { throw new GateFailure(); }
+async function httpFailure(response: Awaited<ReturnType<Transport>>): Promise<never> {
+  let code:string|number|undefined;
+  try {
+    const body=await response.json();
+    if(Number.isSafeInteger(body?.code)&&body.code>=0&&body.code<=1_000_000_000)code=body.code;
+    else if(['invalid_client','invalid_grant','invalid_request','invalid_scope','unauthorized_client','unsupported_grant_type','access_denied','server_error','temporarily_unavailable'].includes(body?.error))code=body.error;
+  } catch { /* Never include raw response, exception message, URL or token. */ }
+  throw new GateFailure(response.status,code);
+}
 
 class DiscordJoin {
+  stage='exchange';
   constructor(private readonly config: Config, private readonly request: Transport, private readonly signal: AbortSignal) {}
   private auth(kind: 'bot' | 'bearer', access = '') {
     return { Authorization: kind === 'bot' ? 'Bot ' + this.config.bot : 'Bearer ' + access, 'User-Agent': 'DiscordBot ('+this.config.redirect.origin+', 0.1.0)' };
@@ -46,7 +60,7 @@ class DiscordJoin {
   }
   async exchange(code: string, verifier: string) {
     const response = await this.request(API+'/oauth2/token', { method:'POST', headers:this.oauthAuth(), body:new URLSearchParams({grant_type:'authorization_code',code,redirect_uri:this.config.redirect.href,code_verifier:verifier,...(!this.config.secret?{client_id:this.config.app}:{})}), redirect:'error',signal:AbortSignal.any([this.signal,AbortSignal.timeout(6000)]) });
-    if (response.status !== 200) fail();
+    if (response.status !== 200) return httpFailure(response);
     return await response.json();
   }
   private async call(path: string, method = 'GET', body?: object, access?: string) {
@@ -54,50 +68,66 @@ class DiscordJoin {
   }
   private async json(path: string, access?: string) {
     const response = await this.call(path,'GET',undefined,access);
-    if (response.status !== 200) fail();
+    if (response.status !== 200) return httpFailure(response);
     return await response.json();
   }
   async user(access: string) {
+    this.stage='authorization_info';
     const grant = await this.json('/oauth2/@me',access);
+    this.stage='identity_info';
     const user = await this.json('/users/@me',access);
-    if (grant?.application?.id !== this.config.app || !exactScopes(grant.scopes) || !Number.isFinite(Date.parse(grant.expires)) || Date.parse(grant.expires) <= Date.now() || !snowflake(user?.id) || user.id !== grant.user?.id || user.bot === true || grant.user?.bot === true) fail();
+    this.stage='authorization_app';if(grant?.application?.id!==this.config.app)fail();
+    this.stage='authorization_scopes';if(!exactScopes(grant.scopes))fail();
+    this.stage='authorization_expiry';if(!Number.isFinite(Date.parse(grant.expires))||Date.parse(grant.expires)<=Date.now())fail();
+    this.stage='identity_match';if(!snowflake(user?.id)||user.id!==grant.user?.id||user.bot===true||grant.user?.bot===true)fail();
     return user.id as string;
   }
   async roleCheck() {
+    this.stage='bot_application';
     const app = await this.json('/oauth2/applications/@me');
     if (app?.id !== this.config.app) fail();
+    this.stage='guild_identity';
     const guild = await this.json('/guilds/'+this.config.guild);
     if (guild?.id !== this.config.guild || guild.unavailable === true) fail();
+    this.stage='role_inventory';
     const roles: Role[] = await this.json('/guilds/'+this.config.guild+'/roles');
     if (!Array.isArray(roles) || roles.some(r=>!snowflake(r?.id)||!Number.isInteger(r.position)||typeof r.permissions!=='string'||!/^\d+$/.test(r.permissions))) fail();
+    this.stage='role_target';
     const target = roles.find(r=>r.id===this.config.role);
     if (target?.name !== 'Member' || target.managed !== false || target.permissions !== '0' || target.position <= 0) fail();
     const bot = await this.member(this.config.app);
+    this.stage='bot_membership';
     if (!bot || bot.user.bot !== true) fail();
+    this.stage='role_hierarchy';
     const botRoles = roles.filter(r=>r.id===this.config.guild || bot.roles.includes(r.id));
     if (!botRoles.some(r=>r.id===this.config.guild) || !bot.roles.every(id=>botRoles.some(r=>r.id===id)) || !botRoles.some(r=>r.position>target.position)) fail();
+    this.stage='bot_permissions';
     const permissions = botRoles.reduce((bits,r)=>bits|BigInt(r.permissions),0n);
     const admin = (permissions&8n)!==0n;
     if (!admin && (!(permissions&1n) || !(permissions&(1n<<28n)) || !(permissions&(4n|(1n<<7n))))) fail();
   }
   async notBanned(user: string) {
+    this.stage='ban_lookup';
     const response = await this.call('/guilds/'+this.config.guild+'/bans/'+user);
     if (response.status === 200) return false;
     // Exact Unknown Ban (10026) only; permission/missing guild/rate failures are not clearance.
-    if (response.status !== 404 || (await response.json())?.code !== 10026) fail();
+    if(response.status!==404)return httpFailure(response);
+    if((await response.json())?.code!==10026)fail();
     return true;
   }
   async member(user: string): Promise<Member|null> {
+    this.stage='membership_lookup';
     const response = await this.call('/guilds/'+this.config.guild+'/members/'+user);
     if (response.status === 404 && (await response.json())?.code===10007) return null;
-    if (response.status !== 200) fail();
+    if (response.status !== 200) return httpFailure(response);
     const member = await response.json();
     if (member?.user?.id !== user || !Array.isArray(member.roles) || !member.roles.every(snowflake)) fail();
     return member;
   }
   async join(user: string, access: string) {
+    this.stage='guild_join';
     const response = await this.call('/guilds/'+this.config.guild+'/members/'+user,'PUT',{ access_token:access });
-    if (response.status !== 201 && response.status !== 204) fail();
+    if (response.status !== 201 && response.status !== 204) return httpFailure(response);
     // Never send role, mute, nick, or screening overrides in the join request.
   }
   async grant(user: string) {
@@ -108,9 +138,11 @@ class DiscordJoin {
     if (!member || member.user.bot === true) fail();
     if (member.pending !== false) return 'pending';
     if (!member.roles.includes(this.config.role)) {
+      this.stage='role_grant';
       const response = await this.call('/guilds/'+this.config.guild+'/members/'+user+'/roles/'+this.config.role,'PUT');
-      if (response.status!==204) fail();
+      if (response.status!==204) return httpFailure(response);
       const verified = await this.member(user);
+      this.stage='role_confirmation';
       if (!verified || verified.pending!==false || !verified.roles.includes(this.config.role)) fail();
     }
     return 'success';
@@ -192,9 +224,10 @@ export function registerJoinGate(app: Express, options: Options = {}) {
     const id=cookie(req),session=sessions.get(id);
     if(!config||!session?.state||!session.verifier||!same(req.query.state,session.state)||req.query.iss!==DISCORD)return page(res,'Verification expired.','<p>Open the join page and start again.</p><a href="/join">Return to join</a>',403);
     sessions.delete(id); // consume before the first await
+    let incident:string|undefined;
     const finish=(result: Result)=>{
       if(sessions.size>=max){clearCookie(res);return page(res,messages[result].title,`<p>${messages[result].description}</p><a href="/join">Return to join</a>`);}
-      const resultId=nonce();sessions.set(resultId,{expires:now()+TTL,csrf:'',result});setCookie(res,resultId);
+      const resultId=nonce();sessions.set(resultId,{expires:now()+TTL,csrf:'',result,incident});setCookie(res,resultId);
       return res.redirect(303,'/join/result'); // clean code/state from the URL
     };
     if(req.query.error==='access_denied')return finish('denied');
@@ -204,10 +237,17 @@ export function registerJoinGate(app: Express, options: Options = {}) {
     codes.set(hashed,now()+TTL);active++;
     let access='',user='',locked=false,result:Result='failed',ready=false;
     const discord=new DiscordJoin(config,transport,AbortSignal.timeout(45_000));
+    const reportFailure=(error:unknown)=>{
+      incident=randomBytes(6).toString('hex');
+      const event:Diagnostic={event:'join_gate_failed',incident,stage:discord.stage,...(error instanceof GateFailure&&error.status!==undefined?{status:error.status}:{}),...(error instanceof GateFailure&&error.code!==undefined?{code:error.code}:{})};
+      try { if(options.diagnostic)options.diagnostic(event);else console.warn(JSON.stringify(event)); } catch { /* Diagnostics must not change access decisions. */ }
+    };
     try {
       const token=await discord.exchange(req.query.code,session.verifier);
       if(typeof token?.access_token==='string'&&token.access_token.length>0)access=token.access_token;
-      if(!access||token.token_type?.toLowerCase()!=='bearer'||!exactScopes(token.scope))fail();
+      discord.stage='token_shape';
+      if(!access||token.token_type?.toLowerCase()!=='bearer')fail();
+      discord.stage='token_scopes';if(!exactScopes(token.scope))fail();
       user=await discord.user(access);
       if(usersInFlight.has(user))fail();
       usersInFlight.add(user);locked=true;
@@ -221,13 +261,13 @@ export function registerJoinGate(app: Express, options: Options = {}) {
         if(verified.pending!==false)result='pending';
         else ready=true;
       }
-    } catch { result='failed';ready=false; }
+    } catch(error) { reportFailure(error);result='failed';ready=false; }
     // The same OAuth application is used by YingID/Keycloak. Revocation
     // could invalidate that separate sign-in. Discard the short-lived in-memory
     // access token here; never revoke, refresh, persist or reuse either token.
     access='';
     try { if(ready)result=await discord.grant(user); }
-    catch { result='failed'; }
+    catch(error) { reportFailure(error);result='failed'; }
     finally { if(locked)usersInFlight.delete(user);active--; }
     return finish(result);
   });
@@ -237,7 +277,8 @@ export function registerJoinGate(app: Express, options: Options = {}) {
     sessions.delete(id);clearCookie(res);
     const message=messages[session.result];
     const link=session.result==='success'&&config?'<a class="action brass-button brass-button--secondary" href="https://discord.com/channels/'+config.guild+'">Open Discord</a>':'<a class="action brass-button brass-button--secondary" href="/join">Return to join</a>';
-    return page(res,message.title,`<p>${message.description}</p>${link}`);
+    const reference=session.incident?`<p>Support reference: <code>${session.incident}</code></p>`:'';
+    return page(res,message.title,`<p>${message.description}</p>${reference}${link}`);
   });
   router.use((_req,res)=>page(res,'Not found.','<a href="/join">Return to join</a>',404));
 }

@@ -11,7 +11,7 @@ const env={DISCORD_JOIN_ENABLED:'true',DISCORD_CLIENT_ID:JOIN_APP,DISCORD_GUILD_
 const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'Content-Type':'application/json'}});
 const empty=status=>new Response(null,{status});
 async function fixture(t, changes={}, options={}){
- const calls=[];
+ const calls=[],diagnostics=[];
  let member=changes.member===undefined?null:changes.member;
  const state={joined:0,grants:0,revoked:0,exchange:0,clock:Date.now()};
  const transport=async(url,init)=>{
@@ -25,7 +25,8 @@ async function fixture(t, changes={}, options={}){
    else {assert.equal(auth,undefined);assert.equal(init.body.get('client_id'),JOIN_APP);}
    assert.equal(init.body.get('redirect_uri'),env.DISCORD_JOIN_REDIRECT_URI);
    assert.equal(init.body.get('grant_type'),'authorization_code');
-   if(changes.exchangeFailure)return json({},400);
+   if(changes.exchangeThrows)throw Error('sensitive '+access+' '+env.DISCORD_TOKEN);
+   if(changes.exchangeFailure)return json(changes.exchangeError??{},400);
    return json({access_token:changes.missingAccess?undefined:access,refresh_token:refresh,token_type:'Bearer',scope:changes.tokenScope??'identify guilds.join'});
   }
   if(path==='/oauth2/token/revoke'){state.revoked++;throw Error('shared OAuth authorization must never be revoked');}
@@ -61,7 +62,7 @@ async function fixture(t, changes={}, options={}){
   }
   throw Error('unexpected Discord endpoint '+path);
  };
- const app=express();app.use(express.json({limit:'1mb'}));registerJoinGate(app,{env:{...env,...options.env},fetch:transport,now:()=>state.clock,...options});
+ const app=express();app.use(express.json({limit:'1mb'}));registerJoinGate(app,{env:{...env,...options.env},fetch:transport,now:()=>state.clock,diagnostic:event=>diagnostics.push(event),...options});
  const server=app.listen(0,'127.0.0.1');await new Promise(resolve=>server.once('listening',resolve));t.after(()=>new Promise(resolve=>server.close(resolve)));
  const base='http://127.0.0.1:'+server.address().port;
  const request=(path,init={})=>fetch(base+path,{redirect:'manual',...init});
@@ -96,7 +97,7 @@ async function fixture(t, changes={}, options={}){
   assert.ok(!response.headers.get('location').includes('synthetic-code'));
   return {auth,response,html};
  }
- return {calls,state,request,begin,start,callback,flow};
+ return {calls,diagnostics,state,request,begin,start,callback,flow};
 }
 
 test('join page uses the same self-hosted Brass button sheet under its CSP',async t=>{
@@ -260,4 +261,22 @@ test('S256 code exchange works without a client secret; no revocation or token r
  const exchange=f.calls.find(c=>c.path==='/oauth2/token');
  assert.equal(createHash('sha256').update(exchange.body.get('code_verifier')).digest('base64url'),auth.challenge);
  assert.equal(f.calls.filter(c=>c.path.startsWith('/oauth2/token')).length,1);
+});
+
+for(const [label,changes,stage,code] of [
+ ['HTTP exchange failure',{exchangeFailure:true,exchangeError:{error:'invalid_client',error_description:access,access_token:access}},'exchange','invalid_client'],
+ ['unrecognized error payload',{exchangeFailure:true,exchangeError:{error:access,message:refresh}},'exchange',undefined],
+ ['transport exception',{exchangeThrows:true},'exchange',undefined],
+ ['scope mismatch',{tokenScope:'identify'},'token_scopes',undefined],
+ ['grant scope mismatch',{grantScopes:['identify']},'authorization_scopes',undefined],
+ ['role validation',{rolePermissions:'8'},'role_target',undefined],
+ ['role write failure',{roleFailure:true},'role_grant',undefined]
+])test('privacy-safe diagnostic: '+label,async t=>{
+ const f=await fixture(t,changes);const {html}=await f.flow();
+ assert.equal(f.diagnostics.length,1);
+ const d=f.diagnostics[0];assert.equal(d.event,'join_gate_failed');assert.equal(d.stage,stage);assert.equal(d.code,code);
+ assert.match(d.incident,/^[a-f0-9]{12}$/);assert.ok(html.includes(d.incident));
+ assert.deepEqual(Object.keys(d).filter(k=>!['event','incident','stage','status','code'].includes(k)),[]);
+ const serialized=JSON.stringify(d)+html;
+ for(const secret of [access,refresh,env.DISCORD_TOKEN,env.DISCORD_OAUTH_CLIENT_SECRET,'synthetic-code',user])assert.ok(!serialized.includes(secret));
 });

@@ -1,4 +1,5 @@
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, Client, EmbedBuilder, Events, PermissionFlagsBits, SlashCommandBuilder, MessageFlags } from 'discord.js';
+import { configuredGuildId, isConfiguredGuild, isConfiguredChannel } from './guild-scope.js';
 import { randomUUID, randomInt } from 'node:crypto';
 import { db, setting, setSetting } from './db.js';
 import { relayMinecraftMessage } from './minecraft.js';
@@ -18,27 +19,30 @@ export const communityCommands = [
 ].map(command=>command.toJSON());
 const v2 = (title:string,text:string)=>({type:17,accent_color:0x303038,components:[{type:10,content:`## ${title}`},{type:14,divider:true,spacing:1},{type:10,content:text},{type:10,content:'-# OmniBot · We Create SMP'}]});
 function audit(action:string,actor:string,detail:string){db.prepare('INSERT INTO audit_log(action,actor_id,detail,created_at) VALUES (?,?,?,?)').run(action,actor,detail,Date.now());}
-async function logToServer(client:Client,guildId:string,embed:EmbedBuilder){const id=setting('log_channel_id')?.value;const channel=id?await client.channels.fetch(id).catch(()=>null):null;if(channel?.isTextBased()&&'send'in channel)await channel.send({embeds:[embed]}).catch(()=>undefined);}
+async function logToServer(client:Client,guildId:string,embed:EmbedBuilder){if(!isConfiguredGuild(guildId))return;const id=setting('log_channel_id')?.value;const channel=id?await client.channels.fetch(id).catch(()=>null):null;if(isConfiguredChannel(channel)&&channel?.isTextBased()&&'send'in channel)await channel.send({embeds:[embed]}).catch(()=>undefined);}
 export async function createGiveaway(channel:any,guildId:string,prize:string,minutes:number,winners:number,hostId:string){
+ if(!isConfiguredGuild(guildId)||!isConfiguredChannel(channel))throw Error('Choose a channel in the configured guild.');
  const id=randomUUID().slice(0,8),ends=Date.now()+minutes*60_000;
  const posted=await channel.send({flags:MessageFlags.IsComponentsV2,components:[v2(`🎉 ${prize}`,`Enter with the button below.\n**Winners:** ${winners}\n**Ends:** <t:${Math.floor(ends/1000)}:R>`),new ActionRowBuilder<ButtonBuilder>().addComponents(new ButtonBuilder().setCustomId(`giveaway:enter:${id}`).setLabel('Enter giveaway').setEmoji('🎟️').setStyle(ButtonStyle.Primary))] as any});
  db.prepare('INSERT INTO giveaways(id,guild_id,channel_id,message_id,host_id,prize,winner_count,ends_at) VALUES (?,?,?,?,?,?,?,?)').run(id,guildId,channel.id,posted.id,hostId,prize,winners,ends);
  audit('giveaway.start',hostId,`giveaway=${id}; prize=${prize}`);return {id,ends_at:ends,message_id:posted.id};
 }
 export async function endGiveaway(client:Client,id:string,actor='system'){
- const giveaway=db.prepare('SELECT * FROM giveaways WHERE id=? AND ended_at IS NULL').get(id) as any;
+ const giveaway=db.prepare('SELECT * FROM giveaways WHERE id=? AND guild_id=? AND ended_at IS NULL').get(id,configuredGuildId()) as any;
  if(!giveaway)throw Error('Active giveaway not found.');
+ const channel=await client.channels.fetch(giveaway.channel_id).catch(()=>null);
+ if(!isConfiguredChannel(channel)||!channel?.isTextBased()||!('send'in channel))throw Error('Giveaway channel is unavailable in the configured guild.');
  const entries=(db.prepare('SELECT user_id FROM giveaway_entries WHERE giveaway_id=?').all(id) as any[]).map(row=>String(row.user_id));
  for(let i=entries.length-1;i>0;i--){const j=randomInt(i+1);[entries[i],entries[j]]=[entries[j],entries[i]];}
  const winners=entries.slice(0,giveaway.winner_count),endedAt=Date.now();
- db.prepare('UPDATE giveaways SET ended_at=? WHERE id=? AND ended_at IS NULL').run(endedAt,id);
- const channel=await client.channels.fetch(giveaway.channel_id).catch(()=>null);
- if(channel?.isTextBased()&&'send'in channel)await channel.send({embeds:[new EmbedBuilder().setColor(0x303038).setTitle(`Giveaway ended · ${giveaway.prize}`).setDescription(winners.length?`Winner${winners.length>1?'s':''}: ${winners.map(userId=>`<@${userId}>`).join(', ')}`:'No entries this time.')]}).catch(()=>undefined);
+ const changed=db.prepare('UPDATE giveaways SET ended_at=? WHERE id=? AND ended_at IS NULL').run(endedAt,id);
+ if(!changed.changes)throw Error('Giveaway has already ended.');
+ if(isConfiguredChannel(channel)&&channel?.isTextBased()&&'send'in channel)await channel.send({embeds:[new EmbedBuilder().setColor(0x303038).setTitle(`Giveaway ended · ${giveaway.prize}`).setDescription(winners.length?`Winner${winners.length>1?'s':''}: ${winners.map(userId=>`<@${userId}>`).join(', ')}`:'No entries this time.')]}).catch(()=>undefined);
  audit('giveaway.end',actor,`giveaway=${id}; winners=${winners.join(',')}`);return {winners};
 }
 export function setupCommunityHandlers(client:Client){
  client.on(Events.InteractionCreate,async i=>{
-  if(!i.isChatInputCommand()||!i.guildId||i.commandName==='minecraft')return;
+  if(!i.isChatInputCommand()||!isConfiguredGuild(i.guildId)||i.commandName==='minecraft')return;
   try{
    const disabled=JSON.parse(setting('disabled_commands')?.value||'[]') as string[];
    if(disabled.includes(i.commandName))return i.reply({content:'This command is currently disabled by server staff.',ephemeral:true});
@@ -81,7 +85,7 @@ export function setupCommunityHandlers(client:Client){
    }
    if(i.commandName==='confess'){
     const channelId=setting('confession_channel_id')?.value,channel=channelId?await client.channels.fetch(channelId).catch(()=>null):null;
-    if(!channel?.isTextBased()||!('send'in channel))return i.reply({content:'The confession channel has not been configured.',ephemeral:true});
+    if(!isConfiguredChannel(channel)||!channel?.isTextBased()||!('send'in channel))return i.reply({content:'The confession channel has not been configured.',ephemeral:true});
     const message=i.options.getString('message',true).slice(0,1800);
     await channel.send({embeds:[new EmbedBuilder().setColor(0x303038).setTitle('Anonymous confession').setDescription(message)],allowedMentions:{parse:[]}});
     audit('confession.post','anonymous','anonymous confession');return i.reply({content:'Your confession was sent anonymously.',ephemeral:true});
@@ -94,25 +98,26 @@ export function setupCommunityHandlers(client:Client){
   }catch(error:any){console.error('Community command failed',error);if(i.isRepliable()&&!i.replied&&!i.deferred)await i.reply({content:error.message||'That action could not be completed.',ephemeral:true}).catch(()=>undefined);}
  });
  client.on(Events.InteractionCreate,async i=>{
-  if(!i.isButton()||!i.customId.startsWith('giveaway:enter:'))return;
-  const id=i.customId.split(':')[2],giveaway=db.prepare('SELECT * FROM giveaways WHERE id=? AND ended_at IS NULL').get(id) as any;
-  if(!giveaway)return i.reply({content:'This giveaway has ended.',ephemeral:true});
+  if(!isConfiguredGuild(i.guildId)||!i.isButton()||!i.customId.startsWith('giveaway:enter:'))return;
+  const id=i.customId.split(':')[2],giveaway=db.prepare('SELECT * FROM giveaways WHERE id=? AND guild_id=? AND ended_at IS NULL').get(id,configuredGuildId()) as any;
+  if(!giveaway||giveaway.channel_id!==i.channelId||giveaway.message_id!==i.message.id)return i.reply({content:'This giveaway has ended.',ephemeral:true});
   try{db.prepare('INSERT INTO giveaway_entries(giveaway_id,user_id,entered_at) VALUES (?,?,?)').run(id,i.user.id,Date.now());return i.reply({content:'You are entered. Good luck!',ephemeral:true});}
   catch{return i.reply({content:'You are already entered.',ephemeral:true});}
  });
  client.on(Events.GuildMemberAdd,async member=>{
+  if(!isConfiguredGuild(member.guild.id))return;
   const roles=JSON.parse(setting('autorole_ids')?.value||'[]') as string[];
-  for(const role of roles)await member.roles.add(role).catch(error=>console.error('Auto role failed',role,error));
+  if(process.env.DISCORD_JOIN_ENABLED!=='true' && member.pending!==true)for(const role of roles)await member.roles.add(role).catch(error=>console.error('Auto role failed',role,error));
   const id=setting('welcome_channel_id')?.value,channel=id?await client.channels.fetch(id).catch(()=>null):null;
-  if(channel?.isTextBased()&&'send'in channel)await channel.send({embeds:[new EmbedBuilder().setColor(0x303038).setTitle(`Welcome to ${member.guild.name}`).setDescription(`Hey <@${member.id}> — welcome to the community. Check out the rules and say hello when you’re ready.`)]}).catch(()=>undefined);
+  if(isConfiguredChannel(channel)&&channel?.isTextBased()&&'send'in channel)await channel.send({embeds:[new EmbedBuilder().setColor(0x303038).setTitle(`Welcome to ${member.guild.name}`).setDescription(`Hey <@${member.id}> — welcome to the community. Check out the rules and say hello when you’re ready.`)]}).catch(()=>undefined);
  });
  client.on(Events.MessageCreate,async message=>{
-  if(message.author.bot||!message.guild)return;
+  if(message.author.bot||!message.guild||!isConfiguredGuild(message.guild.id))return;
   if(message.channelId===setting('mc_console_channel_id')?.value){
    relayMinecraftMessage(message);
    return;
   }
-  const ticket=db.prepare("SELECT id FROM tickets WHERE channel_id=? AND status='open'").get(message.channelId);if(ticket)return;
+  const ticket=db.prepare("SELECT id FROM tickets WHERE channel_id=? AND guild_id=? AND status='open'").get(message.channelId,configuredGuildId());if(ticket)return;
   const filter=JSON.parse(setting('filter_words')?.value||'[]') as string[],text=message.content.toLowerCase(),term=filter.find(word=>word&&text.includes(String(word).toLowerCase()));
   const patterns=JSON.parse(setting('filter_patterns')?.value||'[]') as string[];
   const regexMatch=patterns.some(pattern=>{try{return new RegExp(pattern,'i').test(message.content.slice(0,1000));}catch{return false;}});
@@ -126,17 +131,19 @@ export function setupCommunityHandlers(client:Client){
   const cooldown=Math.max(5,Number(setting('level_cooldown_seconds')?.value||60))*1000;
   if(!old||now-old.last_message_at>cooldown){const min=Math.max(0,Number(setting('level_xp_min')?.value||10)),max=Math.max(min,Number(setting('level_xp_max')?.value||20)),xp=(old?.xp||0)+randomInt(min,max+1),level=Math.floor(Math.sqrt(xp/100));
    db.prepare('INSERT INTO member_levels(guild_id,user_id,xp,level,last_message_at) VALUES (?,?,?,?,?) ON CONFLICT(guild_id,user_id) DO UPDATE SET xp=excluded.xp,level=excluded.level,last_message_at=excluded.last_message_at').run(message.guild.id,message.author.id,xp,level,now);
-   if(old&&level>old.level){const announceId=setting('level_channel_id')?.value,announce=announceId?await client.channels.fetch(announceId).catch(()=>null):message.channel;if(announce?.isTextBased()&&'send'in announce)await announce.send(`✨ <@${message.author.id}> reached **level ${level}**!`).catch(()=>undefined);}
+   if(old&&level>old.level){const announceId=setting('level_channel_id')?.value,announce=announceId?await client.channels.fetch(announceId).catch(()=>null):message.channel;if(isConfiguredChannel(announce)&&announce?.isTextBased()&&'send'in announce)await announce.send(`<@${message.author.id}> reached **level ${level}**!`).catch(()=>undefined);}
   }
  });
 }
 export async function runCommunitySweep(client:Client){
- const due=db.prepare('SELECT * FROM giveaways WHERE ended_at IS NULL AND ends_at<=?').all(Date.now()) as any[];
+ const due=db.prepare('SELECT * FROM giveaways WHERE guild_id=? AND ended_at IS NULL AND ends_at<=?').all(configuredGuildId(),Date.now()) as any[];
  for(const giveaway of due)await endGiveaway(client,giveaway.id,'system').catch(error=>console.error('Giveaway end failed',giveaway.id,error));
  const now=new Date(),today=`${now.getUTCFullYear()}-${now.getUTCMonth()+1}-${now.getUTCDate()}`;
- if(setting('birthday_last_date')?.value!==today){
+ const guildId=configuredGuildId();if(!guildId)return;
+ const birthdayKey='birthday_last_date:'+guildId;
+ if(setting(birthdayKey)?.value!==today){
   const channelId=setting('birthday_channel_id')?.value,channel=channelId?await client.channels.fetch(channelId).catch(()=>null):null;
-  if(channel?.isTextBased()&&'send'in channel){const members=db.prepare('SELECT user_id FROM birthdays WHERE month=? AND day=?').all(now.getUTCMonth()+1,now.getUTCDate()) as any[];for(const member of members)await channel.send(`🎂 Happy birthday, <@${member.user_id}>!`).catch(()=>undefined);}
-  setSetting('birthday_last_date',today);
+  if(isConfiguredChannel(channel)&&channel?.isTextBased()&&'send'in channel){const members=db.prepare('SELECT user_id FROM birthdays WHERE guild_id=? AND month=? AND day=?').all(guildId,now.getUTCMonth()+1,now.getUTCDate()) as any[];for(const member of members)await channel.send(`🎂 Happy birthday, <@${member.user_id}>!`).catch(()=>undefined);}
+  if(isConfiguredChannel(channel))setSetting(birthdayKey,today);
  }
 }

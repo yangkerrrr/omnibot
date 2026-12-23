@@ -4,11 +4,13 @@ import {
   REST, Routes, SlashCommandBuilder, StringSelectMenuBuilder, TextInputBuilder,
   TextInputStyle, type GuildMember, type Message, type TextChannel
 } from 'discord.js';
+import { configuredGuildId, isConfiguredGuild, isConfiguredChannel } from './guild-scope.js';
 import Groq from 'groq-sdk';
 import { randomUUID } from 'node:crypto';
 import { db, setting } from './db.js';
 import { minecraftCommand, minecraftInteraction } from './minecraft.js';
 import { communityCommands, setupCommunityHandlers, runCommunitySweep } from './community.js';
+import { roadmapCommand, roadmapInteraction, runRoadmapSweep } from './roadmap-discord.js';
 import { SUPPORT_HANDBOOK_CONTEXT } from './support-context.js';
 import { createLauncherPairCode, launcherToolDefinitions, performLauncherTool, requestLauncherAction } from './launcher-support.js';
 
@@ -30,11 +32,12 @@ const staffControls = () => new ActionRowBuilder<ButtonBuilder>().addComponents(
 );
 export async function publishPanel(channelId: string) {
   const channel = await client.channels.fetch(channelId);
-  if (!channel || !channel.isTextBased() || !('send' in channel)) throw new Error('Panel channel is unavailable.');
+  if (!isConfiguredChannel(channel) || !channel || !channel.isTextBased() || !('send' in channel)) throw new Error('Panel channel is unavailable.');
   await channel.send({ flags: MessageFlags.IsComponentsV2, components: [v2Card('A little help goes a long way','Pick a support route below and the OmniBot crew will get a private conversation started.\nPlease include the details staff will need.'), ...panelComponents()] as any });
 }
 async function createTicket(guild: any, user: any, category: any, topic: string, answers: string[] = []) {
-  const open = (db.prepare("SELECT COUNT(*) c FROM tickets WHERE creator_id=? AND status='open'").get(user.id) as any).c;
+  if (!isConfiguredGuild(guild?.id)) throw new Error('Support is unavailable outside the configured guild.');
+  const open = (db.prepare("SELECT COUNT(*) c FROM tickets WHERE creator_id=? AND guild_id=? AND status='open'").get(user.id,configuredGuildId()) as any).c;
   const max = Number(setting('max_open_per_user')?.value || 3);
   if (open >= max) throw new Error(`You already have ${max} open tickets.`);
   const id = randomUUID().slice(0,8), parent = category.channel_category || undefined;
@@ -99,6 +102,7 @@ function registeredCommands() {
   const disabled = disabledCommands();
   const core: any[] = [
     minecraftCommand,
+    roadmapCommand,
     new SlashCommandBuilder().setName('new').setDescription('Open an OmniBot support ticket'),
     new SlashCommandBuilder().setName('panel').setDescription('Post the OmniBot support panel').addChannelOption(option=>option.setName('channel').setDescription('Channel where the panel should appear').addChannelTypes(ChannelType.GuildText,ChannelType.GuildAnnouncement).setRequired(true))
   ].filter(command=>!disabled.includes(command.name)).map(command=>command.toJSON());
@@ -166,18 +170,18 @@ async function fullTicketHistory(channel:TextChannel,ticket:any,category:any){
 }
 async function runAiTurn(ticketId:string,mode:'idle-followup'|'takeover') {
   if(!groq||setting('ai_enabled')?.value==='false')throw new Error('Groq AI responses are disabled or not configured.');
-  const ticket=db.prepare("SELECT * FROM tickets WHERE id=? AND status='open'").get(ticketId) as any;
+  const ticket=db.prepare("SELECT * FROM tickets WHERE id=? AND guild_id=? AND status='open'").get(ticketId,configuredGuildId()) as any;
   if(!ticket||ticket.claimed_by)return;
   if(mode==='takeover'&&!ticket.ai_takeover)return;
   if(mode==='idle-followup'&&ticket.ai_takeover)return;
   const channel=await client.channels.fetch(ticket.channel_id);
-  if(!channel?.isTextBased()||!('send'in channel))return;
+  if(!isConfiguredChannel(channel)||!channel?.isTextBased()||!('send'in channel))return;
   const extraGuidance=setting('ai_system_prompt')?.value?.trim();
   const instruction=mode==='takeover'
     ? 'Continue this active support conversation in order. Respond to the newest member turn, use earlier turns and prior guidance, and do not restart with a generic greeting. If essential facts remain unknown, ask the next focused diagnostic question. If the cause is established, give clear steps and ask whether they worked. A staff member can take over at any time.'
     : 'Write the first concise response using the mandatory handbook flow. Acknowledge the issue. If the cause is not established, ask the most useful targeted diagnostic question(s) instead of guessing or prescribing a fix. If the evidence is enough for a safe next step, give exact steps and ask whether they worked.';
   for(let attempt=0;attempt<3;attempt++){
-    const currentTicket=db.prepare("SELECT * FROM tickets WHERE id=? AND status='open'").get(ticketId) as any;
+    const currentTicket=db.prepare("SELECT * FROM tickets WHERE id=? AND guild_id=? AND status='open'").get(ticketId,configuredGuildId()) as any;
     if(!currentTicket||currentTicket.claimed_by||(mode==='takeover'&&!currentTicket.ai_takeover)||(mode==='idle-followup'&&currentTicket.ai_takeover))return;
     const category=db.prepare('SELECT * FROM categories WHERE id=?').get(ticket.category_id) as any;
     const history=await fullTicketHistory(channel as TextChannel,ticket,category);
@@ -206,7 +210,7 @@ async function runAiTurn(ticketId:string,mode:'idle-followup'|'takeover') {
         messages.push({role:'tool',tool_call_id:call.id,content:JSON.stringify(toolResult)});
       }
     }
-    const freshTicket=db.prepare("SELECT * FROM tickets WHERE id=? AND status='open'").get(ticketId) as any;
+    const freshTicket=db.prepare("SELECT * FROM tickets WHERE id=? AND guild_id=? AND status='open'").get(ticketId,configuredGuildId()) as any;
     if(!freshTicket||freshTicket.claimed_by||(mode==='takeover'&&!freshTicket.ai_takeover))return;
     const latestPage=await (channel as TextChannel).messages.fetch({limit:20});
     const latestMessage=[...latestPage.values()].find(message=>!message.author.bot);
@@ -224,29 +228,33 @@ async function runAiTurn(ticketId:string,mode:'idle-followup'|'takeover') {
 export async function startAiTakeover(ticketId:string,actor='portal') {
   if(!groq)throw new Error('Configure GROQ_API_KEY before starting an AI takeover.');
   if(setting('ai_enabled')?.value==='false')throw new Error('AI responses are paused in dashboard automation settings.');
-  const ticket=db.prepare("SELECT * FROM tickets WHERE id=? AND status='open'").get(ticketId) as any;
+  const ticket=db.prepare("SELECT * FROM tickets WHERE id=? AND guild_id=? AND status='open'").get(ticketId,configuredGuildId()) as any;
   if(!ticket)throw new Error('Open ticket not found.');
+  const channel=await client.channels.fetch(ticket.channel_id).catch(()=>null);
+  if(!isConfiguredChannel(channel)||!channel?.isTextBased()||!('send'in channel))throw new Error('Ticket channel is unavailable in the configured guild.');
   db.prepare('UPDATE tickets SET ai_takeover=1,claimed_by=NULL WHERE id=?').run(ticket.id);
   db.prepare('INSERT INTO audit_log(action,actor_id,detail,created_at) VALUES (?,?,?,?)').run('ticket.ai_takeover.start',actor,`ticket=${ticket.id}; previous_claim=${ticket.claimed_by||'none'}`,Date.now());
-  const channel=await client.channels.fetch(ticket.channel_id).catch(()=>null);
-  if(channel?.isTextBased()&&'send'in channel)await channel.send('✨ OmniBot is taking over support for now. Staff can claim the ticket at any time to take back control.');
+  if(isConfiguredChannel(channel)&&channel?.isTextBased()&&'send'in channel)await channel.send('✨ OmniBot is taking over support for now. Staff can claim the ticket at any time to take back control.');
   void enqueueAiTurn(ticket.id,'takeover');
 }
 export async function stopAiTakeover(ticketId:string,actor='portal') {
-  const ticket=db.prepare("SELECT * FROM tickets WHERE id=? AND status='open'").get(ticketId) as any;
+  const ticket=db.prepare("SELECT * FROM tickets WHERE id=? AND guild_id=? AND status='open'").get(ticketId,configuredGuildId()) as any;
   if(!ticket)throw new Error('Open ticket not found.');
+  const channel=await client.channels.fetch(ticket.channel_id).catch(()=>null);
+  if(!isConfiguredChannel(channel)||!channel?.isTextBased()||!('send'in channel))throw new Error('Ticket channel is unavailable in the configured guild.');
   db.prepare('UPDATE tickets SET ai_takeover=0,claimed_by=? WHERE id=?').run(actor,ticket.id);
   db.prepare('INSERT INTO audit_log(action,actor_id,detail,created_at) VALUES (?,?,?,?)').run('ticket.ai_takeover.stop',actor,`ticket=${ticket.id}`,Date.now());
-  const channel=await client.channels.fetch(ticket.channel_id).catch(()=>null);
-  if(channel?.isTextBased()&&'send'in channel)await channel.send('🫴 A staff member is taking over this ticket. OmniBot has paused its replies.');
+  if(isConfiguredChannel(channel)&&channel?.isTextBased()&&'send'in channel)await channel.send('🫴 A staff member is taking over this ticket. OmniBot has paused its replies.');
 }
 
 client.on(Events.InteractionCreate,async interaction=>{
+  if(!isConfiguredGuild(interaction.guildId))return;
   try {
     if(interaction.isChatInputCommand()){
       const disabled=disabledCommands();
       if(disabled.includes(interaction.commandName))return interaction.reply({content:'This command is currently disabled by server staff.',flags:MessageFlags.Ephemeral});
       if(interaction.commandName==='minecraft')return await minecraftInteraction(interaction);
+      if(interaction.commandName==='roadmap')return await roadmapInteraction(client,interaction);
       if(interaction.commandName==='new'){
         const available=categories();if(!available.length)return interaction.reply({content:'No ticket routes are configured yet.',flags:MessageFlags.Ephemeral});
         if(available.length===1)return beginCreate(interaction,available[0]);
@@ -259,7 +267,7 @@ client.on(Events.InteractionCreate,async interaction=>{
       if(interaction.commandName==='ticket'){
         const sub=interaction.options.getSubcommand();
         if(disabled.includes(`ticket:${sub}`))return interaction.reply({content:'This ticket action is currently disabled by server staff.',flags:MessageFlags.Ephemeral});
-        const ticket=db.prepare("SELECT * FROM tickets WHERE channel_id=? AND status='open'").get(interaction.channelId) as any;
+        const ticket=db.prepare("SELECT * FROM tickets WHERE channel_id=? AND guild_id=? AND status='open'").get(interaction.channelId,configuredGuildId()) as any;
         if(!ticket)return interaction.reply({content:'This is not an open OmniBot ticket.',flags:MessageFlags.Ephemeral});
         if(sub==='link-launcher'){
           if(interaction.user.id!==ticket.creator_id)return interaction.reply({content:'Only the person who opened this ticket can link a launcher.',flags:MessageFlags.Ephemeral});
@@ -324,7 +332,7 @@ client.on(Events.InteractionCreate,async interaction=>{
       await interaction.deferReply({flags:MessageFlags.Ephemeral});const channel=await createTicket(interaction.guild,interaction.user,category,topic,answers);return interaction.editReply(`Your private ticket is ready: <#${channel.id}>`);
     }
     if(interaction.isButton()&&interaction.customId.startsWith('ticket:')){
-      const ticket=db.prepare("SELECT * FROM tickets WHERE channel_id=? AND status='open'").get(interaction.channelId) as any;
+      const ticket=db.prepare("SELECT * FROM tickets WHERE channel_id=? AND guild_id=? AND status='open'").get(interaction.channelId,configuredGuildId()) as any;
       const category=ticket&&db.prepare('SELECT * FROM categories WHERE id=?').get(ticket.category_id) as any;
       if(!ticket||!isStaff(interaction.member as GuildMember,category))return interaction.reply({content:'Only assigned ticket staff can use these controls.',flags:MessageFlags.Ephemeral});
       if(interaction.customId==='ticket:claim'){
@@ -347,18 +355,19 @@ async function closeTicket(channel:TextChannel,ticket:any,actor:string){
   db.prepare("UPDATE tickets SET status='closed',closed_at=?,ai_takeover=0 WHERE id=?").run(Date.now(),ticket.id);
   db.prepare('INSERT INTO audit_log(action,actor_id,detail,created_at) VALUES (?,?,?,?)').run('ticket.close',actor,`ticket=${ticket.id}`,Date.now());
   const logId=setting('log_channel_id')?.value;
-  if(logId){const log=await client.channels.fetch(logId).catch(()=>null);if(log?.isTextBased()&&'send'in log)await log.send({embeds:[card(`Ticket ${ticket.id} closed`,`Opened by <@${ticket.creator_id}> · <#${ticket.channel_id}>`)],files:[{attachment:Buffer.from(body),name:`ticket-${ticket.id}.txt`}]});}
+  if(logId){const log=await client.channels.fetch(logId).catch(()=>null);if(isConfiguredChannel(log)&&log?.isTextBased()&&'send'in log)await log.send({embeds:[card(`Ticket ${ticket.id} closed`,`Opened by <@${ticket.creator_id}> · <#${ticket.channel_id}>`)],files:[{attachment:Buffer.from(body),name:`ticket-${ticket.id}.txt`}]});}
   await channel.permissionOverwrites.edit(ticket.creator_id,{SendMessages:false});
   await channel.send({embeds:[card('Ticket closed','The conversation is archived. Staff can reopen or delete this channel when ready.',0x68718b)]});
 }
 
 client.on(Events.MessageCreate,async(message:Message)=>{
+  if(!configuredGuildId() || (!message.channel.isDMBased() && !isConfiguredGuild(message.guildId)))return;
   if(message.author.bot)return;
-  const ticket=db.prepare("SELECT * FROM tickets WHERE channel_id=? AND status='open'").get(message.channelId) as any;
+  const ticket=db.prepare("SELECT * FROM tickets WHERE channel_id=? AND guild_id=? AND status='open'").get(message.channelId,configuredGuildId()) as any;
   if(!ticket){
     if(message.channel.isDMBased()){
-      const guildId=process.env.DISCORD_GUILD_ID,guild=guildId&&await client.guilds.fetch(guildId).catch(()=>null);
-      if(guild&&categories().length){const category=categories()[0],channel=await createTicket(guild,message.author,category,message.content);await message.reply(`I opened a private support ticket for you: ${channel.url}`);}
+      const guildId=configuredGuildId(),guild=guildId&&await client.guilds.fetch(guildId).catch(()=>null);
+      if(guild&&await guild.members.fetch(message.author.id).catch(()=>null)&&categories().length){const category=categories()[0],channel=await createTicket(guild,message.author,category,message.content);await message.reply(`I opened a private support ticket for you: ${channel.url}`);}
     }
     return;
   }
@@ -379,13 +388,13 @@ export async function startBot(){
   await client.login(token);
   if(!client.isReady())await new Promise<void>(resolve=>client.once(Events.ClientReady,()=>resolve()));
   await refreshRegisteredCommands();
-  const activeTakeovers=db.prepare("SELECT id FROM tickets WHERE status='open' AND ai_takeover=1 AND claimed_by IS NULL").all() as any[];
+  const activeTakeovers=db.prepare("SELECT id FROM tickets WHERE guild_id=? AND status='open' AND ai_takeover=1 AND claimed_by IS NULL").all(configuredGuildId()) as any[];
   for(const ticket of activeTakeovers)void enqueueAiTurn(ticket.id,'takeover');
-  setInterval(()=>{void runAiSweep();void runCommunitySweep(client);},60_000);
+  void runRoadmapSweep(client);
+  setInterval(()=>{void runAiSweep();void runCommunitySweep(client);void runRoadmapSweep(client);},60_000);
 }
 export async function runAiSweep(){
   if(!groq||setting('ai_enabled')?.value==='false')return;
-  const due=db.prepare("SELECT id FROM tickets WHERE status='open' AND claimed_by IS NULL AND ai_takeover=0 AND (last_staff_message_at IS NULL OR last_staff_message_at < last_user_message_at) AND last_user_message_at <= ? AND (ai_replied_at IS NULL OR ai_replied_at < last_user_message_at)").all(Date.now()-30*60*1000) as any[];
+  const due=db.prepare("SELECT id FROM tickets WHERE guild_id=? AND status='open' AND claimed_by IS NULL AND ai_takeover=0 AND (last_staff_message_at IS NULL OR last_staff_message_at < last_user_message_at) AND last_user_message_at <= ? AND (ai_replied_at IS NULL OR ai_replied_at < last_user_message_at)").all(configuredGuildId(),Date.now()-30*60*1000) as any[];
   for(const ticket of due)await enqueueAiTurn(ticket.id,'idle-followup');
 }
-

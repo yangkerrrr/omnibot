@@ -1,0 +1,125 @@
+#!/usr/bin/env bash
+# Poll a trusted branch's successful GitHub Actions run, build from that exact
+# commit, and replace only the configured Docker Compose service.
+# Installation is deliberately manual; this script must never run in PR CI.
+set -Eeuo pipefail
+umask 077
+
+repo='https://github.com/yangkerrrr/omnibot.git'
+branch='v2'
+workflow='omnibot-v2.yml'
+service='omnibot'
+live_compose="${OMNIBOT_LIVE_COMPOSE:?Set absolute live compose path}"
+state_dir="${OMNIBOT_DEPLOY_STATE_DIR:?Set absolute private state directory}"
+health_url="${OMNIBOT_HEALTH_URL:?Set local health URL}"
+[[ "$live_compose" = /* && "$state_dir" = /* && "$health_url" == http://127.0.0.1:* ]] || { echo 'Invalid deploy paths or health URL' >&2; exit 2; }
+[[ -f "$live_compose" && -f "$(dirname "$live_compose")/.env" && -d "$(dirname "$live_compose")/data" ]] || { echo 'Live compose, env or data directory missing' >&2; exit 2; }
+for cmd in git curl jq docker flock sha256sum python3; do command -v "$cmd" >/dev/null || { echo "Missing $cmd" >&2; exit 2; }; done
+mkdir -p "$state_dir/releases" "$state_dir/backups"
+chmod 700 "$state_dir" "$state_dir/releases" "$state_dir/backups"
+exec 9>"$state_dir/deploy.lock"
+flock -n 9 || exit 0
+
+compose() { docker compose -f "$live_compose" -f "$state_dir/image.override.yaml" "$@"; }
+write_override() {
+  local tag="$1"
+  [[ "$tag" =~ ^omnibot-auto:[a-z0-9-]+$ ]] || { echo 'Invalid image tag' >&2; exit 2; }
+  printf 'services:\n  %s:\n    image: %s\n' "$service" "$tag" >"$state_dir/image.override.yaml.tmp"
+  mv -f "$state_dir/image.override.yaml.tmp" "$state_dir/image.override.yaml"
+}
+healthy() {
+  local attempt body
+  for ((attempt=0;attempt<30;attempt++)); do
+    body="$(curl --silent --fail --show-error --max-time 3 "$health_url" 2>/dev/null || true)"
+    if [[ -n "$body" ]] && jq -e '.ok == true and .service == "omnibot"' <<<"$body" >/dev/null 2>&1; then return 0; fi
+    sleep 3
+  done
+  return 1
+}
+rollback() {
+  local previous_tag="$1"
+  echo 'New service failed health check; restoring previous image' >&2
+  write_override "$previous_tag"
+  compose up -d --no-build --no-deps "$service"
+  healthy || { echo 'Rollback health check FAILED; manual intervention required' >&2; exit 1; }
+  rm -f "$state_dir/pending"
+  echo 'Previous image restored; new commit not marked active' >&2
+}
+
+# A crashed/terminated prior run cannot leave a candidate silently active.
+if [[ -f "$state_dir/pending" ]]; then
+  read -r interrupted_sha previous_tag <"$state_dir/pending"
+  [[ "$interrupted_sha" =~ ^[0-9a-f]{40}$ && "$previous_tag" =~ ^omnibot-auto:[a-z0-9-]+$ ]] || { echo 'Invalid pending checkpoint' >&2; exit 2; }
+  rollback "$previous_tag"
+  exit 1
+fi
+
+[[ -f "$state_dir/active.sha" && -f "$state_dir/db-source.sha256" ]] || { echo 'Manual bootstrap required: active.sha and db-source.sha256' >&2; exit 2; }
+active_sha="$(cat "$state_dir/active.sha")"
+[[ "$active_sha" =~ ^[0-9a-f]{40}$ ]] || { echo 'Invalid active SHA' >&2; exit 2; }
+current_container="$(docker compose -f "$live_compose" ps -q "$service")"
+[[ -n "$current_container" ]] || { echo 'Live container missing' >&2; exit 2; }
+current_image="$(docker inspect -f '{{.Image}}' "$current_container")"
+current_label="$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$current_image")"
+[[ "$current_label" == "$active_sha" ]] || { echo 'Live image does not match active checkpoint; manual reconciliation required' >&2; exit 2; }
+
+target_sha="$(git ls-remote "$repo" "refs/heads/$branch" | awk '{print $1}')"
+[[ "$target_sha" =~ ^[0-9a-f]{40}$ ]] || { echo 'Cannot verify remote branch SHA' >&2; exit 2; }
+[[ "$target_sha" != "$active_sha" ]] || exit 0
+
+# Public GitHub API; no user token or untrusted PR event may approve deployment.
+api="https://api.github.com/repos/yangkerrrr/omnibot/actions/workflows/$workflow/runs?branch=$branch&event=push&head_sha=$target_sha&status=success&per_page=10"
+ci="$(curl --silent --show-error --fail --max-time 15 -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28' "$api")"
+jq -e --arg sha "$target_sha" --arg branch "$branch" '[.workflow_runs[] | select(.head_sha==$sha and .head_branch==$branch and .event=="push" and .status=="completed" and .conclusion=="success")] | length > 0' <<<"$ci" >/dev/null || exit 0
+
+release="$state_dir/releases/$target_sha"
+if [[ ! -d "$release/.git" ]]; then
+  stage="$(mktemp -d "$state_dir/releases/.stage.XXXXXXXX")"
+  git clone --quiet --depth 1 --branch "$branch" --single-branch "$repo" "$stage"
+  [[ "$(git -C "$stage" rev-parse HEAD)" == "$target_sha" ]] || { echo 'Branch advanced during clone; retry next poll' >&2; exit 0; }
+  mv "$stage" "$release"
+fi
+[[ "$(git -C "$release" rev-parse HEAD)" == "$target_sha" ]] || { echo 'Release checkout mismatch' >&2; exit 2; }
+[[ -f "$release/v2/Dockerfile" && -f "$release/v2/src/bot/db.ts" ]] || { echo 'Missing expected v2 source' >&2; exit 2; }
+db_hash="$(sha256sum "$release/v2/src/bot/db.ts" | awk '{print $1}')"
+[[ "$db_hash" == "$(cat "$state_dir/db-source.sha256")" ]] || { echo 'Database source changed; manual migration review required' >&2; exit 2; }
+[[ "$(git ls-remote "$repo" "refs/heads/$branch" | awk '{print $1}')" == "$target_sha" ]] || { echo 'Branch advanced; retry next poll' >&2; exit 0; }
+
+image_tag="omnibot-auto:$target_sha"
+# Dockerfile runs the complete test suite before build/prune. No env/data mounts.
+docker build --pull --label "org.opencontainers.image.revision=$target_sha" -t "$image_tag" "$release/v2"
+
+# Existing live compose remains authoritative for ports, env, data and networks.
+old_tag="omnibot-auto:rollback-$active_sha"
+docker image tag "$current_image" "$old_tag"
+write_override "$image_tag"
+base_config="$(docker compose -f "$live_compose" config --format json)"
+new_config="$(compose config --format json)"
+base_shape="$(jq -Sc --arg s "$service" 'del(.services[$s].image,.services[$s].build)' <<<"$base_config")"
+new_shape="$(jq -Sc --arg s "$service" 'del(.services[$s].image,.services[$s].build)' <<<"$new_config")"
+[[ "$base_shape" == "$new_shape" ]] || { echo 'Compose override would change more than image; stopped' >&2; exit 2; }
+
+# Consistent online SQLite backup. Keep private and never overwrite live data.
+live_db="$(dirname "$live_compose")/data/omnibot.sqlite"
+[[ -f "$live_db" ]] || { echo 'Live database missing; stopped' >&2; exit 2; }
+backup="$state_dir/backups/omnibot-$active_sha-to-$target_sha.sqlite"
+[[ ! -e "$backup" ]] || { echo 'Backup target already exists; stopped' >&2; exit 2; }
+python3 - "$live_db" "$backup" <<'PY'
+import sqlite3,sys
+source=sqlite3.connect('file:'+sys.argv[1]+'?mode=ro',uri=True)
+dest=sqlite3.connect(sys.argv[2]);source.backup(dest);dest.close();source.close()
+PY
+printf '%s %s\n' "$target_sha" "$old_tag" >"$state_dir/pending.tmp"
+mv -f "$state_dir/pending.tmp" "$state_dir/pending"
+
+if ! compose up -d --no-build --no-deps "$service" || ! healthy; then
+  rollback "$old_tag"
+  exit 1
+fi
+new_container="$(docker compose -f "$live_compose" ps -q "$service")"
+new_image="$(docker inspect -f '{{.Image}}' "$new_container")"
+[[ "$new_image" == "$(docker image inspect -f '{{.Id}}' "$image_tag")" ]] || { rollback "$old_tag"; exit 1; }
+printf '%s\n' "$target_sha" >"$state_dir/active.sha.tmp"
+mv -f "$state_dir/active.sha.tmp" "$state_dir/active.sha"
+rm -f "$state_dir/pending"
+echo "Deployed verified commit $target_sha"

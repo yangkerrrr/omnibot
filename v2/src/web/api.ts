@@ -3,6 +3,7 @@ import type { Express, Request, Response } from 'express';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { db, setSetting } from '../bot/db.js';
 import { client, publishPanel, startAiTakeover, stopAiTakeover, refreshRegisteredCommands } from '../bot/discord.js';
+import { configuredGuildId, isConfiguredChannel } from '../bot/guild-scope.js';
 import { endGiveaway } from '../bot/community.js';
 import { minecraftKeys, minecraftOverview, validateMinecraft } from '../bot/minecraft.js';
 
@@ -13,10 +14,10 @@ const ticketCommandNames = ['ticket:claim','ticket:takeover','ticket:close','tic
 function authorize(req: Request, res: Response) {
   const token = (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
   const session = sessions.get(token);
-  if (session && session.expires > Date.now()) { session.expires = Date.now() + 12 * 60 * 60 * 1000; return true; }
+  if (session && configuredGuildId() && session.guild === configuredGuildId() && session.expires > Date.now()) { session.expires = Date.now() + 12 * 60 * 60 * 1000; return true; }
   res.status(401).json({ error: 'Sign in again to continue.' }); return false;
 }
-function configuredGuildId() { return process.env.DISCORD_GUILD_ID || ''; }
+
 async function fetchGuild() {
   const id = configuredGuildId();
   if (!id || !client.isReady()) return null;
@@ -45,8 +46,10 @@ export function registerPortal(app: Express) {
     if (!code) return res.status(503).json({ error: 'Set PORTAL_ACCESS_CODE in the server environment before signing in.' });
     const a = Buffer.from(code), b = Buffer.from(supplied);
     if (a.length !== b.length || !timingSafeEqual(a,b)) return res.status(401).json({ error: 'That access code was not recognised.' });
+    const guild = configuredGuildId();
+    if (!guild) return res.status(503).json({error:'Configure DISCORD_GUILD_ID before signing in.'});
     const token = randomBytes(32).toString('base64url');
-    sessions.set(token,{guild:configuredGuildId(),expires:Date.now()+12*60*60*1000}); res.json({token});
+    sessions.set(token,{guild,expires:Date.now()+12*60*60*1000}); res.json({token});
   });
 
   app.get('/api/overview', async (req,res) => {
@@ -103,7 +106,7 @@ export function registerPortal(app: Express) {
 
   app.post('/api/tickets/:id/ai-takeover', async(req,res)=>{if(!authorize(req,res))return;try{await startAiTakeover(String(req.params.id),'portal');res.json({ok:true});}catch(e:any){res.status(400).json({error:e.message});}});
   app.post('/api/tickets/:id/hand-back', async(req,res)=>{if(!authorize(req,res))return;try{await stopAiTakeover(String(req.params.id),'portal');res.json({ok:true});}catch(e:any){res.status(400).json({error:e.message});}});
-  app.post('/api/tickets/:id/claim', async(req,res)=>{if(!authorize(req,res))return;try{const ticket=db.prepare("SELECT * FROM tickets WHERE id=? AND status='open'").get(req.params.id) as any;if(!ticket)return res.status(404).json({error:'Open ticket not found.'});db.prepare('UPDATE tickets SET claimed_by=?,ai_takeover=0 WHERE id=?').run('portal',ticket.id);db.prepare('INSERT INTO audit_log(action,actor_id,detail,created_at) VALUES (?,?,?,?)').run('ticket.claim','portal',`ticket=${ticket.id}`,Date.now());const channel=await client.channels.fetch(ticket.channel_id).catch(()=>null);if(channel?.isTextBased()&&'send'in channel)await channel.send('🫴 A staff member is taking over this ticket.');res.json({ok:true});}catch(e:any){res.status(400).json({error:e.message});}});
+  app.post('/api/tickets/:id/claim', async(req,res)=>{if(!authorize(req,res))return;try{const ticket=db.prepare("SELECT * FROM tickets WHERE id=? AND guild_id=? AND status='open'").get(req.params.id,configuredGuildId()) as any;if(!ticket)return res.status(404).json({error:'Open ticket not found.'});const channel=await client.channels.fetch(ticket.channel_id).catch(()=>null);if(!isConfiguredChannel(channel)||!channel?.isTextBased()||!('send'in channel))return res.status(400).json({error:'Ticket channel is unavailable in the configured guild.'});db.prepare('UPDATE tickets SET claimed_by=?,ai_takeover=0 WHERE id=?').run('portal',ticket.id);db.prepare('INSERT INTO audit_log(action,actor_id,detail,created_at) VALUES (?,?,?,?)').run('ticket.claim','portal',`ticket=${ticket.id}`,Date.now());if(isConfiguredChannel(channel)&&channel?.isTextBased()&&'send'in channel)await channel.send('🫴 A staff member is taking over this ticket.');res.json({ok:true});}catch(e:any){res.status(400).json({error:e.message});}});
 
   app.post('/api/tickets/panel', async(req,res)=>{if(!authorize(req,res))return;try{const id=String(req.body?.channel_id||'');if(!id)return res.status(400).json({error:'Choose a channel first.'});await publishPanel(id);setSetting('panel_channel_id',id);res.json({ok:true});}catch(e:any){res.status(400).json({error:e.message});}});
 
@@ -142,7 +145,7 @@ export function registerPortal(app: Express) {
         catch{return res.status(400).json({error:'Each regex filter must be valid JavaScript regular expression syntax.'});}
       }
       setSetting(k,String(v));
-      if(k==='ai_enabled'&&String(v)==='false')db.prepare("UPDATE tickets SET ai_takeover=0 WHERE status='open' AND ai_takeover=1").run();
+      if(k==='ai_enabled'&&String(v)==='false')db.prepare("UPDATE tickets SET ai_takeover=0 WHERE guild_id=? AND status='open' AND ai_takeover=1").run(configuredGuildId());
     }
     if(Object.prototype.hasOwnProperty.call(req.body||{},'disabled_commands'))await refreshRegisteredCommands();
     res.json({ok:true});
@@ -153,4 +156,3 @@ export function registerPortal(app: Express) {
 }
 function settingValue(key:string,fallback:string){return String((db.prepare('SELECT value FROM settings WHERE key=?').get(key) as any)?.value||fallback);}
 function required(v:any){if(typeof v!=='string'||!v.trim())throw new Error('This field is required.');return v.trim();}
-

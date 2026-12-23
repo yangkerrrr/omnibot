@@ -1,0 +1,12 @@
+[Unit]
+Description=Poll trusted OmniBot CI and deploy its verified Docker image
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/omnibot-autodeploy.conf
+ExecStart=/usr/local/sbin/omnibot-poll-and-deploy
+TimeoutStartSec=30min
+# Docker socket access is root-equivalent. Restrict who may edit this service,
+# its environment file, the state directory, live compose and trusted branch.

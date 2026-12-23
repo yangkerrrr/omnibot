@@ -1,12 +1,13 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { Express, Request, Response } from 'express';
+import { configuredGuildId } from './guild-scope.js';
 import { db } from './db.js';
 
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 const randomCode = () => randomBytes(5).toString('hex').toUpperCase();
 
 export function createLauncherPairCode(ticketId: string, userId: string) {
-  const ticket = db.prepare("SELECT id FROM tickets WHERE id=? AND creator_id=? AND status='open'").get(ticketId,userId);
+  const ticket = db.prepare("SELECT id FROM tickets WHERE id=? AND creator_id=? AND guild_id=? AND status='open'").get(ticketId,userId,configuredGuildId());
   if (!ticket) throw new Error('Only the ticket creator can pair a launcher from an open ticket.');
   const code = randomCode();
   const now = Date.now();
@@ -19,7 +20,7 @@ function authenticated(req: Request, res: Response) {
   const token = (req.headers.authorization || '').replace(/^Bearer\s+/i,'');
   if (!token) { res.status(401).json({error:'Launcher session required.'}); return null; }
   const pair = db.prepare(`SELECT p.ticket_id,p.user_id,p.launcher_id FROM launcher_pairs p JOIN tickets t ON t.id=p.ticket_id
-    WHERE p.token_hash=? AND t.status='open'`).get(hash(token)) as any;
+    WHERE p.token_hash=? AND t.guild_id=? AND t.status='open'`).get(hash(token),configuredGuildId()) as any;
   if (!pair) { res.status(401).json({error:'Launcher session is invalid or its support ticket is closed.'}); return null; }
   return pair;
 }
@@ -31,7 +32,7 @@ export function registerLauncherSupportApi(app: Express) {
     if(!/^[A-F0-9]{10}$/.test(code)||!/^[A-F0-9-]{36}$/i.test(launcherId))return res.status(400).json({error:'Enter the 10-character ticket code from Discord.'});
     const row=db.prepare('SELECT ticket_id,user_id,expires_at FROM launcher_pair_codes WHERE code_hash=?').get(hash(code)) as any;
     if(!row||row.expires_at<Date.now())return res.status(400).json({error:'Pairing code is invalid or expired. Generate a new code from the open ticket.'});
-    const ticket=db.prepare("SELECT id FROM tickets WHERE id=? AND creator_id=? AND status='open'").get(row.ticket_id,row.user_id);
+    const ticket=db.prepare("SELECT id FROM tickets WHERE id=? AND creator_id=? AND guild_id=? AND status='open'").get(row.ticket_id,row.user_id,configuredGuildId());
     if(!ticket)return res.status(400).json({error:'The linked support ticket is no longer open.'});
     db.prepare('DELETE FROM launcher_pair_codes WHERE code_hash=?').run(hash(code));
     const token=randomBytes(32).toString('base64url');
@@ -41,8 +42,8 @@ export function registerLauncherSupportApi(app: Express) {
   });
   app.get('/api/launcher/poll',(req,res)=>{
     const pair=authenticated(req,res);if(!pair)return;
-    db.prepare("UPDATE launcher_actions SET status='expired',result=? WHERE launcher_id=? AND status IN ('pending','approved') AND expires_at<=?").run(JSON.stringify({error:'Approval request expired.'}),pair.launcher_id,Date.now());
-    const actions=db.prepare("SELECT id,ticket_id,kind,payload,created_at,expires_at FROM launcher_actions WHERE launcher_id=? AND status='pending' AND expires_at>? ORDER BY created_at LIMIT 10").all(pair.launcher_id,Date.now()) as any[];
+    db.prepare("UPDATE launcher_actions SET status='expired',result=? WHERE ticket_id=? AND user_id=? AND launcher_id=? AND status IN ('pending','approved') AND expires_at<=?").run(JSON.stringify({error:'Approval request expired.'}),pair.ticket_id,pair.user_id,pair.launcher_id,Date.now());
+    const actions=db.prepare("SELECT id,ticket_id,kind,payload,created_at,expires_at FROM launcher_actions WHERE ticket_id=? AND user_id=? AND launcher_id=? AND status='pending' AND expires_at>? ORDER BY created_at LIMIT 10").all(pair.ticket_id,pair.user_id,pair.launcher_id,Date.now()) as any[];
     res.json({ticketId:pair.ticket_id,actions:actions.map(a=>({id:a.id,ticketId:a.ticket_id,kind:a.kind,...JSON.parse(a.payload),expiresAt:a.expires_at}))});
   });
   app.post('/api/launcher/actions/:id/approve',(req,res)=>{
@@ -84,7 +85,7 @@ const labels: Record<string,string> = {
 
 export async function requestLauncherAction(ticketId:string,userId:string,kind:string,payload:Record<string,unknown>,waitMs=120_000,onQueued?:(kind:string)=>Promise<void>) {
   if(!labels[kind])return {error:'That launcher action is not supported.'};
-  const pair=db.prepare('SELECT launcher_id FROM launcher_pairs WHERE ticket_id=? AND user_id=?').get(ticketId,userId) as any;
+  const pair=db.prepare(`SELECT p.launcher_id FROM launcher_pairs p JOIN tickets t ON t.id=p.ticket_id WHERE p.ticket_id=? AND p.user_id=? AND t.creator_id=p.user_id AND t.guild_id=? AND t.status='open'`).get(ticketId,userId,configuredGuildId()) as any;
   if(!pair)return {error:'No launcher is paired with this ticket. Ask the ticket creator to run /ticket link-launcher and enter the code in Launcher Settings → Support.'};
   if(kind==='change_memory'){
     const setting=String(payload.setting||''),value=Number(payload.value);

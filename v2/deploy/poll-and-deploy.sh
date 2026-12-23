@@ -134,6 +134,28 @@ new_revision="$(docker image inspect -f '{{index .Config.Labels "org.opencontain
 new_platform="$(docker image inspect -f '{{.Os}}/{{.Architecture}}' "$image_tag")"
 [[ "$new_image_id" =~ ^sha256:[0-9a-f]{64}$ && "$new_revision" == "$target_sha" && "$new_platform" == 'linux/amd64' ]] || { echo 'Invalid CI image identity, revision or platform' >&2; exit 2; }
 
+# `docker load` can report success while a containerd layer is not actually
+# mountable. Exercise image creation and a tiny compiled-file read in a
+# disposable, no-network, read-only container before touching live Compose,
+# env, database, or the pending checkpoint. Never run the actual bot here.
+preflight_id=''
+cleanup_preflight() {
+  if [[ -n "$preflight_id" ]]; then docker rm -f "$preflight_id" >/dev/null 2>&1 || true; fi
+}
+trap cleanup_preflight EXIT
+if ! preflight_id="$(docker create --network none --read-only --cap-drop ALL \
+  --security-opt no-new-privileges --entrypoint /usr/local/bin/node "$image_tag" \
+  -e 'const fs=require("node:fs"); for(const p of ["/app/dist/index.js","/app/public/index.html"]) fs.accessSync(p,fs.constants.R_OK)')"; then
+  echo 'CI image cannot create an isolated container; live service unchanged' >&2; exit 2
+fi
+[[ "$preflight_id" =~ ^[0-9a-f]{64}$ ]] || { echo 'Invalid preflight container identity' >&2; exit 2; }
+if ! docker start --attach "$preflight_id" >/dev/null; then
+  echo 'CI image failed isolated compiled-file smoke; live service unchanged' >&2; exit 2
+fi
+docker rm -f "$preflight_id" >/dev/null
+preflight_id=''
+trap - EXIT
+
 # Existing live compose remains authoritative for ports, env, data and networks.
 old_tag="omnibot-auto:rollback-$active_sha"
 docker image tag "$current_image" "$old_tag"

@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 
 const css = readFileSync(new URL('../portal/brass-buttons.css', import.meta.url), 'utf8');
 const view = readFileSync(new URL('../portal/main.tsx', import.meta.url), 'utf8');
+const shared = readFileSync(new URL('../public/brass-buttons.css', import.meta.url), 'utf8');
 
 function contrast(a, b) {
   const luminance = hex => {
@@ -18,6 +19,7 @@ function contrast(a, b) {
 test('portal loads the original brass button layer after its base styles', () => {
   assert.match(view, /import '\.\/style\.css';\s*import '\.\/brass-buttons\.css';/);
   assert.match(css, /--brass-copper:\s*#e28941;/);
+  assert.equal(shared, css, 'join gate must serve the same button sheet as the portal');
   assert.match(css, /--brass-copper-hover:\s*#f6a657;/);
   assert.ok(contrast('e28941', '1e1916') >= 4.5, 'copper primary must have legible dark text');
   assert.ok(contrast('211d1a', 'f6dcbd') >= 4.5, 'dark secondary must have legible light text');

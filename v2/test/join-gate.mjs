@@ -99,6 +99,16 @@ async function fixture(t, changes={}, options={}){
  return {calls,state,request,begin,start,callback,flow};
 }
 
+test('join page uses the same self-hosted Brass button sheet under its CSP',async t=>{
+ const f=await fixture(t);
+ const response=await f.request('/join');
+ const html=await response.text();
+ assert.equal(response.status,200);
+ assert.match(response.headers.get('content-security-policy'),/style-src 'self' 'unsafe-inline'/);
+ assert.match(html,/<link rel="stylesheet" href="\/brass-buttons\.css">/);
+ assert.match(html,/<button class="brass-button brass-button--primary" type="submit">/);
+});
+
 test('explicit consent, S256 PKCE, fixed destination, verified success, no revocation or persistence',async t=>{
  const f=await fixture(t);
  const {auth,html}=await f.flow();

@@ -2,7 +2,7 @@ import { ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, MessageFlags
 import type { Express, Request, Response } from 'express';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { db, setSetting } from '../bot/db.js';
-import { client, publishPanel, startAiTakeover, stopAiTakeover, refreshRegisteredCommands } from '../bot/discord.js';
+import { client, publishPanel, startAiTakeover, stopAiTakeover, claimTicket, refreshRegisteredCommands } from '../bot/discord.js';
 import { configuredGuildId, isConfiguredChannel } from '../bot/guild-scope.js';
 import { endGiveaway } from '../bot/community.js';
 import { minecraftKeys, minecraftOverview, validateMinecraft } from '../bot/minecraft.js';
@@ -55,6 +55,7 @@ export function registerPortal(app: Express) {
   app.get('/api/overview', async (req,res) => {
     if (!authorize(req,res)) return;
     try {
+      const guildId=configuredGuildId();
       const server = await channelOptions();
       const community = {
         cases_7d: safeCount('SELECT COUNT(*) c FROM moderation_cases WHERE created_at>=?',Date.now()-7*86400000),
@@ -68,14 +69,19 @@ export function registerPortal(app: Express) {
       };
       res.json({
         stats: {
-          open: safeCount("SELECT COUNT(*) c FROM tickets WHERE status='open'"),
-          unclaimed: safeCount("SELECT COUNT(*) c FROM tickets WHERE status='open' AND claimed_by IS NULL"),
-          ai: safeCount('SELECT COUNT(*) c FROM tickets WHERE ai_replied_at IS NOT NULL'),
-          ai_takeover: safeCount("SELECT COUNT(*) c FROM tickets WHERE status='open' AND ai_takeover=1"),
+          open: safeCount("SELECT COUNT(*) c FROM tickets WHERE guild_id=? AND status='open'",guildId),
+          unclaimed: safeCount("SELECT COUNT(*) c FROM tickets WHERE guild_id=? AND status='open' AND claimed_by IS NULL AND ai_takeover=0",guildId),
+          ai: safeCount('SELECT COUNT(*) c FROM tickets WHERE guild_id=? AND ai_replied_at IS NOT NULL',guildId),
+          ai_takeover: safeCount("SELECT COUNT(*) c FROM tickets WHERE guild_id=? AND status='open' AND ai_takeover=1",guildId),
           cases_7d: community.cases_7d,
           active_giveaways: community.active_giveaways
         },
-        tickets: db.prepare('SELECT t.*,c.name category_name FROM tickets t LEFT JOIN categories c ON c.id=t.category_id ORDER BY created_at DESC LIMIT 100').all(),
+        // Former-guild tickets remain preserved in the database/export: only the active guild
+        // belongs in the staff queue. Prioritize waiting and older open issues over closed history.
+        tickets: db.prepare(`SELECT t.*,c.name category_name FROM tickets t LEFT JOIN categories c ON c.id=t.category_id WHERE t.guild_id=?
+          ORDER BY CASE WHEN t.status='open' AND t.claimed_by IS NULL AND t.ai_takeover=0 THEN 0 WHEN t.status='open' THEN 1 ELSE 2 END,
+          CASE WHEN t.status='open' AND t.claimed_by IS NULL AND t.ai_takeover=0 THEN t.last_user_message_at END ASC,
+          MAX(t.created_at,t.last_user_message_at,COALESCE(t.last_staff_message_at,0),COALESCE(t.ai_replied_at,0),COALESCE(t.closed_at,0)) DESC,t.id LIMIT 100`).all(guildId),
         categories: categories(),
         minecraft: minecraftOverview(client),
         settings: Object.fromEntries((db.prepare('SELECT key,value FROM settings').all() as any[]).map(x=>[x.key,x.value])),
@@ -106,7 +112,7 @@ export function registerPortal(app: Express) {
 
   app.post('/api/tickets/:id/ai-takeover', async(req,res)=>{if(!authorize(req,res))return;try{await startAiTakeover(String(req.params.id),'portal');res.json({ok:true});}catch(e:any){res.status(400).json({error:e.message});}});
   app.post('/api/tickets/:id/hand-back', async(req,res)=>{if(!authorize(req,res))return;try{await stopAiTakeover(String(req.params.id),'portal');res.json({ok:true});}catch(e:any){res.status(400).json({error:e.message});}});
-  app.post('/api/tickets/:id/claim', async(req,res)=>{if(!authorize(req,res))return;try{const ticket=db.prepare("SELECT * FROM tickets WHERE id=? AND guild_id=? AND status='open'").get(req.params.id,configuredGuildId()) as any;if(!ticket)return res.status(404).json({error:'Open ticket not found.'});const channel=await client.channels.fetch(ticket.channel_id).catch(()=>null);if(!isConfiguredChannel(channel)||!channel?.isTextBased()||!('send'in channel))return res.status(400).json({error:'Ticket channel is unavailable in the configured guild.'});db.prepare('UPDATE tickets SET claimed_by=?,ai_takeover=0 WHERE id=?').run('portal',ticket.id);db.prepare('INSERT INTO audit_log(action,actor_id,detail,created_at) VALUES (?,?,?,?)').run('ticket.claim','portal',`ticket=${ticket.id}`,Date.now());if(isConfiguredChannel(channel)&&channel?.isTextBased()&&'send'in channel)await channel.send('🫴 A staff member is taking over this ticket.');res.json({ok:true});}catch(e:any){res.status(400).json({error:e.message});}});
+  app.post('/api/tickets/:id/claim', async(req,res)=>{if(!authorize(req,res))return;try{const ticket=db.prepare("SELECT id FROM tickets WHERE id=? AND guild_id=? AND status='open'").get(req.params.id,configuredGuildId());if(!ticket)return res.status(404).json({error:'Open ticket not found.'});await claimTicket(String(req.params.id),'portal');res.json({ok:true});}catch(e:any){res.status(400).json({error:e.message});}});
 
   app.post('/api/tickets/panel', async(req,res)=>{if(!authorize(req,res))return;try{const id=String(req.body?.channel_id||'');if(!id)return res.status(400).json({error:'Choose a channel first.'});await publishPanel(id);setSetting('panel_channel_id',id);res.json({ok:true});}catch(e:any){res.status(400).json({error:e.message});}});
 

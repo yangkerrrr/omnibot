@@ -6,7 +6,7 @@ OmniBot v2 is the ticketing and support console for the rebooted We Create SMP D
 
 - Private support tickets routed by configurable category and staff role.
 - Ticket creation from a Components V2 panel, `/new`, and member DMs.
-- Optional intake topic and up to five category questions.
+- Optional intake topic plus up to four category questions (or five without a topic); stale forms are rejected, and all submitted answers are saved.
 - Staff claim, close, and transcript controls.
 - Transcript copies and audit entries, category configuration, settings, a Components V2 message builder, and JSON import/export in the custom portal.
 - Groq first response after 30 minutes if staff have not claimed or replied since the member's latest message.
@@ -28,6 +28,10 @@ This uses Discord Tickets as a feature reference. The upstream bot is GPL-3.0, b
 3. Enable the Message Content intent in the Discord developer portal. Invite the bot with `bot` and `applications.commands` scopes and permissions to manage channels, view/send messages, read history, and attach files.
 4. Start with `npm start`. The portal is served from the same process at the configured port.
 5. Sign in to the portal using `PORTAL_ACCESS_CODE`. Select Discord channels and staff roles from the dashboard menus. Publish the ticket panel in Settings or use `/panel` and choose a channel from Discord's picker.
+
+The ticket inbox shows the configured guild only (former-guild records remain in the database and export), prioritizes open unclaimed tickets without active AI takeover, displays the latest member/staff/AI/close activity, and links directly to the Discord channel. Normal repeat DMs reuse an existing open ticket; selected senders continue through the separate DM review policy. Use `/new` for a separate issue. A duplicate interaction delivery is suppressed in a bounded in-memory receipt cache, and creation is serialized per member to enforce the open-ticket limit.
+
+Assigned staff can claim a ticket, start AI takeover, or close it. Closing makes the member's channel read-only before taking the paginated transcript snapshot. If the history or database write fails, the original member permission is restored. Closed tickets remain eligible for `/ticket transcript` for assigned staff. A failed or unconfigured log-channel archive is reported explicitly; staff must retrieve the transcript before deleting the channel. Very large histories (over 20,000 messages or 8 MiB of transcript text) require administrator archiving.
 
 Use the **Commands** page to enable or disable slash commands; changes refresh the guild command list immediately. The **Community** page manages giveaways, level records, and moderation history. The **Automation** page applies the WE Create SMP diagnose-first support handbook to all AI replies. Staff can start `/ticket takeover` or use the dashboard action; a staff claim stops AI replies and records the hand-back in the ticket.
 

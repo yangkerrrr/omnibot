@@ -42,7 +42,7 @@ export async function endGiveaway(client:Client,id:string,actor='system'){
 }
 export function setupCommunityHandlers(client:Client){
  client.on(Events.InteractionCreate,async i=>{
-  if(!i.isChatInputCommand()||!isConfiguredGuild(i.guildId)||i.commandName==='minecraft')return;
+  if(!i.isChatInputCommand()||!isConfiguredGuild(i.guildId)||!communityCommands.some(command=>command.name===i.commandName))return;
   try{
    const disabled=JSON.parse(setting('disabled_commands')?.value||'[]') as string[];
    if(disabled.includes(i.commandName))return i.reply({content:'This command is currently disabled by server staff.',ephemeral:true});

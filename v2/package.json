@@ -8,7 +8,7 @@
     "dev": "tsx watch src/index.ts",
     "start": "node dist/index.js",
     "build": "tsc -p tsconfig.json && vite build && node scripts/sync_brass_buttons.mjs",
-    "test": "node --import tsx --test --test-concurrency=1 test/guild-scope.mjs test/join-gate.mjs test/minecraft.mjs test/roadmap.mjs test/brass-buttons.mjs test/community-cards.mjs test/status-card.mjs test/minecraft-status.mjs test/welcome-events.mjs test/welcome-runtime.mjs",
+    "test": "node --import tsx --test --test-concurrency=1 test/guild-scope.mjs test/join-gate.mjs test/minecraft.mjs test/roadmap.mjs test/brass-buttons.mjs test/community-cards.mjs test/status-card.mjs test/minecraft-status.mjs test/welcome-events.mjs test/welcome-runtime.mjs test/dm-review.mjs",
     "portal": "vite --host 0.0.0.0",
     "test:roadmap": "node --import tsx --test test/roadmap.mjs"
   },

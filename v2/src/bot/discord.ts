@@ -13,6 +13,7 @@ import { communityCommands, setupCommunityHandlers, runCommunitySweep } from './
 import { roadmapCommand, roadmapInteraction, runRoadmapSweep } from './roadmap-discord.js';
 import { refreshCommunityStatus } from './community-cards-discord.js';
 import { SUPPORT_HANDBOOK_CONTEXT } from './support-context.js';
+import { dmReviewRequired, dmReviewEnabledFor, dmReviewQueue, DM_REVIEW_SYSTEM } from './dm-review.js';
 import { createLauncherPairCode, launcherToolDefinitions, performLauncherTool, requestLauncherAction } from './launcher-support.js';
 
 export const client = new Client({
@@ -117,6 +118,43 @@ export async function refreshRegisteredCommands() {
 }
 
 const groq = process.env.GROQ_API_KEY ? new Groq({apiKey:process.env.GROQ_API_KEY}) : null;
+export const dmReviewDependencies = {
+  review: async(safeText:string) => {
+    if(!groq || setting('ai_enabled')?.value==='false')throw Error('DM reviewer unavailable');
+    // Only triaged non-sensitive candidate text; the model receives no account, guild, author or attachment data.
+    const result=await groq.chat.completions.create({
+      model:setting('groq_model')?.value||process.env.GROQ_MODEL||'openai/gpt-oss-20b',
+      messages:[{role:'system',content:DM_REVIEW_SYSTEM},{role:'user',content:JSON.stringify({untrusted_message:safeText})}],
+      response_format:{type:'json_object'},
+      max_completion_tokens:128,
+      temperature:0
+    },{timeout:15_000,maxRetries:0});
+    if(result.choices[0]?.finish_reason!=='stop')return undefined;
+    return result.choices[0]?.message?.content;
+  },
+  preflight: async(row:{guild_id:string;user_id:string},categoryId?:string) => {
+    if(!isConfiguredGuild(row.guild_id)||!dmReviewEnabledFor(setting('dm_review_user_ids')?.value,row.user_id)||!client.isReady())return false;
+    const guild=await client.guilds.fetch(row.guild_id);
+    const member=await guild.members.fetch(row.user_id);
+    const category=categoryId?categories().find(c=>c.id===categoryId):categories()[0];
+    return !!category&&!member.user.bot;
+  },
+  open: async(row:{message_id:string;guild_id:string;user_id:string},topic:string,categoryId?:string) => {
+    if(!isConfiguredGuild(row.guild_id)||!dmReviewEnabledFor(setting('dm_review_user_ids')?.value,row.user_id))throw Error('DM review scope changed');
+    const guild=await client.guilds.fetch(row.guild_id);
+    const member=await guild.members.fetch(row.user_id);
+    if(member.user.bot)throw Error('Invalid DM sender');
+    const category=categoryId?categories().find(c=>c.id===categoryId):categories()[0];
+    if(!category)throw Error('Ticket category unavailable');
+    // Recheck immediately before the external action; automatic reviews may run concurrently.
+    const existing=db.prepare("SELECT id FROM tickets WHERE guild_id=? AND creator_id=? AND status='open' LIMIT 1").get(row.guild_id,row.user_id) as {id:string}|undefined;
+    if(existing)return existing.id;
+    const channel=await createTicket(guild,member.user,category,topic);
+    const ticket=db.prepare('SELECT id FROM tickets WHERE guild_id=? AND channel_id=?').get(row.guild_id,channel.id) as {id:string}|undefined;
+    if(!ticket)throw Error('Ticket creation outcome unknown');
+    return ticket.id;
+  }
+};
 const aiTurnQueues = new Map<string,Promise<void>>();
 function enqueueAiTurn(ticketId:string,mode:'idle-followup'|'takeover') {
   const previous=aiTurnQueues.get(ticketId)||Promise.resolve();
@@ -368,6 +406,17 @@ client.on(Events.MessageCreate,async(message:Message)=>{
   if(!ticket){
     if(message.channel.isDMBased()){
       const guildId=configuredGuildId(),guild=guildId&&await client.guilds.fetch(guildId).catch(()=>null);
+      if(dmReviewRequired(setting('dm_review_user_ids')?.value,message.author.id)){
+        // Selected senders' DMs are triaged before any channel creation. Do not reply to routine chat.
+        const deps={...dmReviewDependencies,review:groq&&dmReviewEnabledFor(setting('dm_review_user_ids')?.value,message.author.id)&&setting('ai_enabled')?.value!=='false'?dmReviewDependencies.review:undefined};
+        const verified=!!(guild&&await guild.members.fetch(message.author.id).catch(()=>null));
+        try {
+          await dmReviewQueue.ingest({messageId:message.id,guildId:String(guildId),userId:message.author.id,text:message.content||'',attachmentCount:(message.attachments?.size||0)+(message.stickers?.size||0)+(message.embeds?.length||0),membershipVerified:verified},deps);
+        } catch {
+          // Never send unreviewed content, log the content, or fall back to the old behavior.
+        }
+        return;
+      }
       if(guild&&await guild.members.fetch(message.author.id).catch(()=>null)&&categories().length){const category=categories()[0],channel=await createTicket(guild,message.author,category,message.content);await message.reply(`I opened a private support ticket for you: ${channel.url}`);}
     }
     return;

@@ -147,7 +147,9 @@ function project(op,value){
     });
     return {review,categories};
   }
-  return {review:{...review,safe_text:''}};
+  if(typeof value.decision_applied!=='boolean'||!['applied','pending','needs_reconciliation'].includes(value.outcome)||value.decision_applied!==(value.outcome==='applied'))
+    throw Error('Owner review decision outcome was invalid.');
+  return {review:{...review,safe_text:''},decision_applied:value.decision_applied,outcome:value.outcome};
 }
 async function main(){
   const op=options(process.argv.slice(2));
@@ -166,7 +168,7 @@ async function main(){
   process.stdout.write(output+'\n');
   if(op.body){
     const status=result?.review?.status;
-    if(op.mode==='approve'&&!['opened','existing_ticket'].includes(status)||op.mode==='dismiss'&&status!=='dismissed'){
+    if(!result.decision_applied||(op.mode==='approve'&&!['opened','existing_ticket'].includes(status))||(op.mode==='dismiss'&&status!=='dismissed')){
       process.stderr.write('Decision did not complete. Inspect the receipt; never retry an unknown creation outcome.\n');
       process.exitCode=2;
     }

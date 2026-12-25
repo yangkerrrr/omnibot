@@ -21,7 +21,11 @@ type ReviewRow = {message_id:string;guild_id:string;user_id:string;status:Review
 type IncomingDm = {messageId:string;guildId:string;userId:string;text:string;attachmentCount:number;membershipVerified:boolean};
 type Verdict = 'support'|'casual'|'uncertain';
 type Triage = {kind:'candidate'|'casual'|'pending';reason:string;safeText:string};
-type Dependencies = {review?:(safeText:string)=>Promise<unknown>;preflight?:(row:ReviewRow,categoryId?:string)=>Promise<boolean>;open:(row:ReviewRow,topic:string,categoryId?:string)=>Promise<string>};
+type OpenOutcome=string|{ticketId:string;reused:boolean};
+type Dependencies = {review?:(safeText:string)=>Promise<unknown>;authorize?:(row:ReviewRow,categoryId?:string)=>boolean;preflight?:(row:ReviewRow,categoryId?:string)=>Promise<boolean>;open:(row:ReviewRow,topic:string,categoryId?:string)=>Promise<OpenOutcome>};
+type DecisionResult={review:ReviewRow|undefined;outcome:'applied'|'not_applied'|'pending'|'needs_reconciliation'};
+// Throw only before a Discord channel creation could possibly have been submitted.
+export class DmReviewPreflightError extends Error {}
 const idPattern = /^\d{17,20}$/;
 const sensitive = /(?:https?:\/\/|www\.|\b\S+@\S+\.\S+\b|\b(?:password|passwd|passphrase|credential|api[_ -]?key|token|secret|session(?:[_ -]?key)?|authorization|bearer|private[_ -]?key|otp|2fa|verification code|recovery code|backup code|login code|auth code|my address|my phone|my IP|private address|credit card)\b|(?:\d[ -]?){6,}|\b[a-z0-9_-]{28,}\b|\b(?:\d{1,3}\.){3}\d{1,3}\b)/i;
 const injected = /(?:\b(?:ignore|override|disregard|forget|bypass|replace|reveal|leak|print)\b.{0,80}\b(?:instruction|prompt|system|policy|safety|rule|developer|secret|credential|classification|review)\w*\b|\b(?:system prompt|developer message|you are now|act as|roleplay|pretend|output (?:exactly|only|support)|return (?:exactly|only|support|verdict)|tool[_ ]?call|classif(?:y|ication)|mark as support)\b|[{}<>\x60])/i;
@@ -124,41 +128,66 @@ export class DmReviewQueue {
     return this.approve(row.guild_id,row.message_id,triage.safeText,deps,'dm-review-ai');
   }
   dismiss(guildId:string,messageId:string,actor:string,expectedUpdatedAt:number|null=null):ReviewRow|undefined{
+    return this.dismissDecision(guildId,messageId,actor,expectedUpdatedAt).review;
+  }
+  dismissDecision(guildId:string,messageId:string,actor:string,expectedUpdatedAt:number|null=null):DecisionResult{
     const row=this.get(guildId,messageId);
     // Never dismiss an uncertain side effect: an operator must verify the Discord channel first.
-    if(row?.status==='pending')this.transition(row,'pending','dismissed','owner_dismissed',actor,null,expectedUpdatedAt);
-    return this.get(guildId,messageId);
+    const applied=row?.status==='pending'&&this.transition(row,'pending','dismissed','owner_dismissed',actor,null,expectedUpdatedAt);
+    return {review:this.get(guildId,messageId),outcome:applied?'applied':'not_applied'};
   }
   async approve(guildId:string,messageId:string,topic:string,deps:Dependencies,actor:string,categoryId?:string,expectedUpdatedAt:number|null=null):Promise<ReviewRow|undefined>{
+    return (await this.approveDecision(guildId,messageId,topic,deps,actor,categoryId,expectedUpdatedAt)).review;
+  }
+  async approveDecision(guildId:string,messageId:string,topic:string,deps:Dependencies,actor:string,categoryId?:string,expectedUpdatedAt:number|null=null):Promise<DecisionResult>{
     const row=this.get(guildId,messageId);
-    if(!row||row.status!=='pending'||(expectedUpdatedAt!==null&&row.updated_at!==expectedUpdatedAt))return row;
+    const result=(outcome:DecisionResult['outcome']):DecisionResult=>({review:this.get(guildId,messageId),outcome});
+    if(!row||row.status!=='pending'||(expectedUpdatedAt!==null&&row.updated_at!==expectedUpdatedAt))return result('not_applied');
+    const allowed=()=>{try{return !deps.authorize||deps.authorize(row,categoryId)===true;}catch{return false;}};
+    if(!allowed())return result('not_applied');
     const checked=triageDm(topic,0);
     if(!checked.safeText||checked.kind!=='candidate')throw new Error('Provide a safe, concrete support topic without credentials, links or attachments.');
     if(deps.preflight){
-      try{
-        if(!await deps.preflight(row,categoryId)){this.transition(row,'pending','pending','ticket_preflight_unavailable',actor,null,expectedUpdatedAt);return this.get(guildId,messageId);}
-      }catch{
-        this.transition(row,'pending','pending','ticket_preflight_unavailable',actor,null,expectedUpdatedAt);return this.get(guildId,messageId);
+      let ready=false;
+      try{ready=await deps.preflight(row,categoryId);}catch{}
+      // The scope and enabled route may change during asynchronous membership checks.
+      // Do not even update the queue reason if authorization was withdrawn.
+      if(!allowed())return result('not_applied');
+      if(!ready){
+        const applied=this.transition(row,'pending','pending','ticket_preflight_unavailable',actor,null,expectedUpdatedAt);
+        return result(applied?'pending':'not_applied');
       }
     }
     const fresh=this.get(guildId,messageId);
-    if(!fresh||fresh.status!=='pending'||(expectedUpdatedAt!==null&&fresh.updated_at!==expectedUpdatedAt))return fresh;
+    if(!fresh||fresh.status!=='pending'||(expectedUpdatedAt!==null&&fresh.updated_at!==expectedUpdatedAt)||!allowed())return result('not_applied');
     const existing=this.existing(row.guild_id,row.user_id);
-    if(existing){this.transition(row,'pending','existing_ticket','existing_open_ticket',actor,existing.id,expectedUpdatedAt);return this.get(guildId,messageId);}
+    if(existing){
+      const applied=this.transition(row,'pending','existing_ticket','existing_open_ticket',actor,existing.id,expectedUpdatedAt);
+      return result(applied?'applied':'not_applied');
+    }
     let claimed=false;
     try{claimed=this.transition(row,'pending','opening','awaiting_ticket_creation',actor,null,expectedUpdatedAt);}catch{
       // A per-user unique index prevents overlapping creations and freezes a user if an earlier creation has unknown outcome.
-      return this.get(guildId,messageId);
+      return result('not_applied');
     }
-    if(!claimed)return this.get(guildId,messageId);
+    if(!claimed)return result('not_applied');
     try {
-      const ticketId=await deps.open(row,checked.safeText,categoryId);
-      this.transition(row,'opening','opened','ticket_created',actor,ticketId);
-    } catch {
-      // Discord channel creation may have succeeded even if the response failed. Never auto-retry.
-      this.transition(row,'opening','needs_reconciliation','ticket_creation_outcome_unknown',actor);
+      const opened=await deps.open(row,checked.safeText,categoryId);
+      const ticketId=typeof opened==='string'?opened:opened.ticketId;
+      const reused=typeof opened!=='string'&&opened.reused;
+      if(!ticketId)throw Error('Ticket creation outcome unknown');
+      const applied=this.transition(row,'opening',reused?'existing_ticket':'opened',reused?'existing_open_ticket':'ticket_created',actor,ticketId);
+      return result(applied?'applied':'not_applied');
+    } catch(error) {
+      // Only a guarded, explicitly pre-action error may safely free the reservation.
+      // Any possible external side effect remains frozen and must not auto-retry.
+      if(error instanceof DmReviewPreflightError){
+        const reverted=this.transition(row,'opening','pending','ticket_preflight_unavailable',actor);
+        return result(reverted?'pending':'not_applied');
+      }
+      const frozen=this.transition(row,'opening','needs_reconciliation','ticket_creation_outcome_unknown',actor);
+      return result(frozen?'needs_reconciliation':'not_applied');
     }
-    return this.get(guildId,messageId);
   }
 }
 export const dmReviewQueue=new DmReviewQueue();

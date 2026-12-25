@@ -2,7 +2,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import type { Express, Request, Response } from 'express';
 import { configuredGuildId } from '../bot/guild-scope.js';
 import { db, setting } from '../bot/db.js';
-import { dmReviewQueue, triageDm, validReviewUserIds } from '../bot/dm-review.js';
+import { dmReviewQueue, triageDm, validReviewUserIds, dmReviewEnabledFor } from '../bot/dm-review.js';
 import { dmReviewDependencies } from '../bot/discord.js';
 
 const idPattern=/^\d{17,20}$/;
@@ -68,8 +68,8 @@ export function registerDmReviewApi(app:Express){
   });
   app.get('/api/dm-review/pending',(req,res)=>{
     const scope=ownerScope(req,res);if(!scope)return;
-    const metadataOnly=req.query?.metadata_only==='1';
-    res.json({reviews:dmReviewQueue.ownerPending(scope.guild,scope.users).map(row=>ownerView(row,metadataOnly))});
+    // Bulk safe-text access is deliberately removed. Only exact detail exposes permitted text.
+    res.json({reviews:dmReviewQueue.ownerPending(scope.guild,scope.users).map(row=>ownerView(row,true))});
   });
   // Read a single scoped receipt only when the owner's reviewer needs its safe detail.
   app.get('/api/dm-review/:id',(req,res)=>{
@@ -85,18 +85,27 @@ export function registerDmReviewApi(app:Express){
     const expected=expectedRevision(req,res,row);if(expected===undefined)return;
     const decision=req.body?.decision;
     if(decision==='dismiss'){
-      const updated=dmReviewQueue.dismiss(scope.guild,row.message_id,'dm-review-owner',expected);
-      if(!updated||updated.status!=='dismissed')return res.status(409).json({error:'Review changed. Inspect it again before deciding.',status:updated?.status});
-      return res.json({review:{...ownerView(updated,true),safe_text:''}});
+      const result=dmReviewQueue.dismissDecision(scope.guild,row.message_id,'dm-review-owner',expected);
+      if(result.outcome!=='applied'||!result.review)return res.status(409).json({error:'Review changed. Inspect it again before deciding.',status:result.review?.status});
+      return res.json({review:{...ownerView(result.review,true),safe_text:''},decision_applied:true,outcome:result.outcome});
     }
     if(decision!=='approve'||typeof req.body?.topic!=='string'||req.body.topic.length>1000)return res.status(400).json({error:'Supply an explicit approve decision and a safe support topic, or dismiss.'});
-    const category=req.body?.category_id;
-    if(category!==undefined&&(typeof category!=='string'||category.length>100))return res.status(400).json({error:'Invalid support category.'});
+    const requestedCategory=req.body?.category_id;
+    if(requestedCategory!==undefined&&(typeof requestedCategory!=='string'||!requestedCategory||requestedCategory.length>100))return res.status(400).json({error:'Invalid support category.'});
+    // Resolve the default to one enabled ID before preflight; do not silently
+    // switch routes if categories change while a review is in progress.
+    const category=(requestedCategory===undefined
+      ? db.prepare('SELECT id FROM categories WHERE enabled=1 LIMIT 1').get()
+      : db.prepare('SELECT id FROM categories WHERE enabled=1 AND id=?').get(requestedCategory)) as {id:string}|undefined;
+    if(!category)return res.status(400).json({error:'That support category is unavailable.'});
     try{
-      const updated=await dmReviewQueue.approve(scope.guild,row.message_id,req.body.topic,dmReviewDependencies,'dm-review-owner',category,expected);
-      if(!updated||updated.status==='dismissed'||updated.status==='opening'||(updated.status==='pending'&&updated.updated_at!==expected&&updated.reason!=='ticket_preflight_unavailable'))
-        return res.status(409).json({error:'Review changed. Inspect it again before deciding.',status:updated?.status});
-      return res.json({review:{...ownerView(updated,true),safe_text:''}});
+      const result=await dmReviewQueue.approveDecision(scope.guild,row.message_id,req.body.topic,dmReviewDependencies,'dm-review-owner',category.id,expected);
+      // Authorization can change while Discord membership/channel work awaits.
+      if(configuredGuildId()!==scope.guild||!dmReviewEnabledFor(setting('dm_review_user_ids')?.value,row.user_id))
+        return res.status(404).json({error:'Review not found.'});
+      if(result.outcome==='not_applied'||!result.review)
+        return res.status(409).json({error:'Review changed or the route is no longer available. Inspect it again before deciding.',status:result.review?.status});
+      return res.json({review:{...ownerView(result.review,true),safe_text:''},decision_applied:result.outcome==='applied',outcome:result.outcome});
     }catch{
       return res.status(400).json({error:'Could not approve review. Use a concrete safe support topic without credentials, links or attachments.'});
     }

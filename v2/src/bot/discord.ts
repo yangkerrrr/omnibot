@@ -13,7 +13,7 @@ import { communityCommands, setupCommunityHandlers, runCommunitySweep } from './
 import { roadmapCommand, roadmapInteraction, runRoadmapSweep } from './roadmap-discord.js';
 import { refreshCommunityStatus } from './community-cards-discord.js';
 import { SUPPORT_HANDBOOK_CONTEXT } from './support-context.js';
-import { dmReviewRequired, dmReviewEnabledFor, dmReviewQueue, DM_REVIEW_SYSTEM } from './dm-review.js';
+import { dmReviewRequired, dmReviewEnabledFor, dmReviewQueue, DM_REVIEW_SYSTEM, DmReviewPreflightError } from './dm-review.js';
 import { createLauncherPairCode, launcherToolDefinitions, performLauncherTool, requestLauncherAction } from './launcher-support.js';
 
 export const client = new Client({
@@ -91,11 +91,17 @@ export async function publishPanel(channelId: string) {
   if(!categories().length)throw new TicketUserError('No support routes are configured yet.');
   await channel.send({ flags: MessageFlags.IsComponentsV2, allowedMentions:{parse:[]}, components: [v2Card('How can we help?','Choose a support route to open a private ticket with staff.\n\n**Before you open a ticket**\n• Describe the problem and what you already tried.\n• Never share passwords, tokens or other private credentials.\n• Keep updates for the same issue in one ticket.'), ...panelComponents()] as any });
 }
-async function createTicket(guild: any, user: any, category: any, topic: string, answers: {label:string;value:string}[] = [], reuseExisting=false) {
-  if (!isConfiguredGuild(guild?.id)) throw new TicketUserError('Support is unavailable outside the configured guild.');
+async function createTicket(guild: any, user: any, category: any, topic: string, answers: {label:string;value:string}[] = [], reuseExisting=false, authorizeReview?:()=>boolean) {
+  if (!isConfiguredGuild(guild?.id)){
+    if(authorizeReview)throw new DmReviewPreflightError('Review guild changed');
+    throw new TicketUserError('Support is unavailable outside the configured guild.');
+  }
   return serialTicketOperation(ticketOpKey(guild.id,user.id),async()=>{
     // Recheck inside the per-member lock, after any previous Discord channel creation
     // finished. This serializes slash commands, modals, legacy DMs and reviewed DMs.
+    // Scope loss here is known to precede any channel creation side effect.
+    if(authorizeReview&&!authorizeReview())throw new DmReviewPreflightError('Review scope or category changed');
+    if(!isConfiguredGuild(guild.id))throw new TicketUserError('Support is unavailable outside the configured guild.');
     const liveCategory=db.prepare('SELECT * FROM categories WHERE id=? AND enabled=1').get(category.id) as any;
     if(!liveCategory)throw new TicketUserError('That support route is no longer available. Please choose another.');
     if(reuseExisting){
@@ -235,7 +241,12 @@ export async function refreshRegisteredCommands() {
 }
 
 const groq = process.env.GROQ_API_KEY ? new Groq({apiKey:process.env.GROQ_API_KEY}) : null;
+const dmReviewActionAllowed=(row:{guild_id:string;user_id:string},categoryId?:string)=>{
+  if(!isConfiguredGuild(row.guild_id)||!dmReviewEnabledFor(setting('dm_review_user_ids')?.value,row.user_id))return false;
+  return categoryId!==undefined?categories().some(category=>category.id===categoryId):categories().length>0;
+};
 export const dmReviewDependencies = {
+  authorize:dmReviewActionAllowed,
   review: async(safeText:string) => {
     if(!groq || setting('ai_enabled')?.value==='false')throw Error('DM reviewer unavailable');
     // Only triaged non-sensitive candidate text; the model receives no account, guild, author or attachment data.
@@ -250,21 +261,25 @@ export const dmReviewDependencies = {
     return result.choices[0]?.message?.content;
   },
   preflight: async(row:{guild_id:string;user_id:string},categoryId?:string) => {
-    if(!isConfiguredGuild(row.guild_id)||!dmReviewEnabledFor(setting('dm_review_user_ids')?.value,row.user_id)||!client.isReady())return false;
+    if(!dmReviewActionAllowed(row,categoryId)||!client.isReady())return false;
     const guild=await client.guilds.fetch(row.guild_id);
     const member=await guild.members.fetch(row.user_id);
-    const category=categoryId?categories().find(c=>c.id===categoryId):categories()[0];
-    return !!category&&!member.user.bot;
+    return guild.id===row.guild_id&&member.user.id===row.user_id&&dmReviewActionAllowed(row,categoryId)&&!member.user.bot;
   },
   open: async(row:{message_id:string;guild_id:string;user_id:string},topic:string,categoryId?:string) => {
-    if(!isConfiguredGuild(row.guild_id)||!dmReviewEnabledFor(setting('dm_review_user_ids')?.value,row.user_id))throw Error('DM review scope changed');
-    const guild=await client.guilds.fetch(row.guild_id);
-    const member=await guild.members.fetch(row.user_id);
-    if(member.user.bot)throw Error('Invalid DM sender');
-    const category=categoryId?categories().find(c=>c.id===categoryId):categories()[0];
-    if(!category)throw Error('Ticket category unavailable');
+    if(!dmReviewActionAllowed(row,categoryId))throw new DmReviewPreflightError('DM review scope changed');
+    let guild,member;
+    try{
+      guild=await client.guilds.fetch(row.guild_id);
+      member=await guild.members.fetch(row.user_id);
+    }catch{throw new DmReviewPreflightError('DM review membership unavailable');}
+    if(guild.id!==row.guild_id||member.user.id!==row.user_id||member.user.bot||!dmReviewActionAllowed(row,categoryId))throw new DmReviewPreflightError('DM review scope changed');
+    const category=categoryId!==undefined?categories().find(c=>c.id===categoryId):categories()[0];
+    if(!category)throw new DmReviewPreflightError('Ticket category unavailable');
     // The same per-member lock also protects manual creation and legacy DM entry points.
-    return (await createTicket(guild,member.user,category,topic,[],true)).ticketId;
+    // Re-evaluate scope and exact route within that lock, immediately before action.
+    const ticket=await createTicket(guild,member.user,category,topic,[],true,()=>dmReviewActionAllowed(row,category.id));
+    return {ticketId:ticket.ticketId,reused:ticket.reused};
   }
 };
 const aiTurnQueues = new Map<string,Promise<void>>();

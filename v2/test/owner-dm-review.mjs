@@ -13,7 +13,7 @@ process.env.DATABASE_PATH=':memory:';
 process.env.DISCORD_GUILD_ID='120000000000000001';
 delete process.env.DISCORD_TOKEN;delete process.env.GROQ_API_KEY;delete process.env.OMNIBOT_MC_KEY;
 const {db,setSetting}=await import('../src/bot/db.ts');
-const {dmReviewQueue:q}=await import('../src/bot/dm-review.ts');
+const {dmReviewQueue:q,DmReviewPreflightError}=await import('../src/bot/dm-review.ts');
 const {dmReviewDependencies}=await import('../src/bot/discord.ts');
 const {registerDmReviewApi}=await import('../src/web/dm-review-api.ts');
 const guild=process.env.DISCORD_GUILD_ID,scoped='120000000000000002',other='120000000000000003',oldGuild='120000000000000999';
@@ -44,6 +44,7 @@ beforeEach(()=>{
  db.exec('DELETE FROM dm_reviews; DELETE FROM tickets; DELETE FROM categories; DELETE FROM audit_log;');
  db.prepare("INSERT INTO categories(id,name,enabled) VALUES ('support','Support',1)").run();
  setSetting('dm_review_user_ids',JSON.stringify([scoped]));
+ process.env.DISCORD_GUILD_ID=guild;
  process.env.DM_REVIEW_OWNER_TOKEN=token;process.env.PORTAL_ACCESS_CODE='synthetic-other-portal-code';delete process.env.GROQ_API_KEY;
  calls=[];
  dmReviewDependencies.preflight=async(row,category)=>row.guild_id===guild&&row.user_id===scoped&&(!category||category==='support');
@@ -109,17 +110,21 @@ test('real CLI status/list are metadata only, inspect is exact and current-guild
  assert.equal(q.get(guild,first.message_id).status,'pending','former scope receipt preserved');
 });
 
-test('legacy pending list re-screens persisted text and cannot expose currently unscoped rows',async()=>{
+test('default pending list is metadata-only; exact detail re-screens historic text and keeps unscoped rows hidden',async()=>{
  const row=await ingest('Maybe Minecraft later?');
  const unrelated=await ingest('Unrelated synthetic private line',{userId:other});
  const withheld=await ingest('My password is hidden');
  db.prepare('UPDATE dm_reviews SET safe_text=? WHERE message_id=?').run('Synthetic apparently innocuous message',withheld.message_id);
  // Simulate an older stored receipt whose text would no longer pass current policy.
  db.prepare('UPDATE dm_reviews SET safe_text=? WHERE message_id=?').run('password synthetic-old-secret',row.message_id);
- const result=await request('/api/dm-review/pending');
- assert.equal(result.status,200);assert.equal(result.json.reviews.length,2);
- assert.ok(result.json.reviews.every(row=>row.safe_text===''));assert.ok(!JSON.stringify(result.json).includes('synthetic-old-secret'));
- assert.ok(!JSON.stringify(result.json).includes(unrelated.message_id));
+ for(const path of ['/api/dm-review/pending','/api/dm-review/pending?metadata_only=0']){
+  const result=await request(path);
+  assert.equal(result.status,200);assert.equal(result.json.reviews.length,2);
+  assert.ok(result.json.reviews.every(row=>!Object.hasOwn(row,'safe_text')));
+  assert.ok(!JSON.stringify(result.json).includes('synthetic-old-secret')&&!JSON.stringify(result.json).includes(unrelated.message_id));
+ }
+ assert.equal((await request(`/api/dm-review/${row.message_id}`)).json.review.safe_text,'');
+ assert.equal((await request(`/api/dm-review/${withheld.message_id}`)).json.review.safe_text,'');
 });
 
 test('real CLI decisions require exact inspected revision and independently written concrete topic',async()=>{
@@ -132,12 +137,12 @@ test('real CLI decisions require exact inspected revision and independently writ
  assert.equal((await resolveRow(row,{decision:'approve',topic:'Possibly later?'})).status,400);
  assert.equal((await resolveRow(row,{decision:'approve',topic:'My API key is synthetic'})).status,400);
  const approved=await runCli(['approve',row.message_id,'--expect',String(detail.updated_at),'--topic-file',topicFile,'--category','support']);
- assert.equal(approved.code,0);assert.equal(approved.json.review.status,'opened');assert.equal(approved.json.review.safe_text,'');
+ assert.equal(approved.code,0);assert.equal(approved.json.decision_applied,true);assert.equal(approved.json.outcome,'applied');assert.equal(approved.json.review.status,'opened');assert.equal(approved.json.review.safe_text,'');
  assert.deepEqual(calls,[{message_id:row.message_id,topic:safeTopic,category:'support'}]);
  assert.equal((await runCli(['approve',row.message_id,'--expect',String(detail.updated_at),'--topic-file',topicFile])).code,1);
  const dismissal=await ingest('Could we talk?');
  const dismissed=await runCli(['dismiss',dismissal.message_id,'--expect',String(dismissal.updated_at)]);
- assert.equal(dismissed.code,0);assert.equal(dismissed.json.review.status,'dismissed');
+ assert.equal(dismissed.code,0);assert.equal(dismissed.json.decision_applied,true);assert.equal(dismissed.json.review.status,'dismissed');
  assert.equal(dismissed.json.review.safe_text,'');assert.equal(calls.length,1);
  const audit=db.prepare("SELECT detail FROM audit_log WHERE action LIKE 'dm_review.%'").all();
  assert.ok(!JSON.stringify(audit).includes(safeTopic)&&!JSON.stringify(audit).includes(dismissal.safe_text));
@@ -153,6 +158,15 @@ test('simultaneous approval and dismissal of same receipt cannot create after di
  assert.equal(dismissal.json.review.status,'dismissed');
  release(true);const second=await approval;
  assert.equal(second.status,409);assert.equal(second.json.status,'dismissed');assert.equal(calls.length,0);
+});
+
+test('two concurrent dismissals of one revision only acknowledge the winning decision',async()=>{
+ const row=await ingest('Maybe we can talk tomorrow?');
+ const results=await Promise.all([resolveRow(row,{decision:'dismiss'}),resolveRow(row,{decision:'dismiss'})]);
+ assert.deepEqual(results.map(r=>r.status).sort(),[200,409]);
+ assert.equal(results.filter(r=>r.json.decision_applied===true).length,1);
+ assert.equal(db.prepare("SELECT COUNT(*) c FROM audit_log WHERE action='dm_review.dismissed'").get().c,1);
+ assert.equal(calls.length,0);
 });
 
 test('changed revision during asynchronous preflight prevents stale owner approval',async()=>{
@@ -185,11 +199,68 @@ test('concurrent duplicate approvals create exactly once; an existing open ticke
  assert.equal(reused.json.review.status,'existing_ticket');assert.equal(reused.json.review.ticket_id,'existing');assert.equal(calls.length,1);
 });
 
+test('two owners preflight the same revision: only the actual winner reports applied',async()=>{
+ const row=await ingest('Can we investigate something later?');
+ const waiting=[];let firstReady,ready;
+ const first=new Promise(resolve=>firstReady=resolve),both=new Promise(resolve=>ready=resolve);
+ dmReviewDependencies.preflight=()=>new Promise(resolve=>{waiting.push(resolve);if(waiting.length===1)firstReady();if(waiting.length===2)ready();});
+ const a=resolveRow(row,{decision:'approve',topic:safeTopic});await first;
+ const b=resolveRow(row,{decision:'approve',topic:safeTopic});await both;
+ waiting[1](true);const winner=await b;
+ assert.equal(winner.status,200);assert.equal(winner.json.decision_applied,true);assert.equal(winner.json.review.status,'opened');
+ waiting[0](true);const loser=await a;
+ assert.equal(loser.status,409);assert.equal(loser.json.status,'opened');assert.equal(loser.json.decision_applied,undefined);
+ assert.equal(calls.length,1);
+});
+
+test('scope or guild revoked during async preflight cannot mutate receipt or make a ticket',async()=>{
+ for(const change of ['sender','guild']){
+  setSetting('dm_review_user_ids',JSON.stringify([scoped]));process.env.DISCORD_GUILD_ID=guild;
+  const row=await ingest('Can we discuss a problem?');
+  let entered,release;const waiting=new Promise(r=>entered=r);
+  dmReviewDependencies.preflight=()=>{entered();return new Promise(r=>release=r);};
+  const before=auditCount();
+  const approval=resolveRow(row,{decision:'approve',topic:safeTopic});await waiting;
+  if(change==='sender')setSetting('dm_review_user_ids','[]');else process.env.DISCORD_GUILD_ID=oldGuild;
+  release(true);const response=await approval;
+  assert.equal(response.status,404);assert.equal(calls.length,0);
+  assert.equal(q.get(guild,row.message_id).updated_at,row.updated_at);
+  assert.equal(q.get(guild,row.message_id).status,'pending');assert.equal(auditCount(),before);
+ }
+});
+
+test('category must exist and stay enabled; default route is pinned through preflight',async()=>{
+ const row=await ingest('Could we talk about a problem?');
+ assert.equal((await resolveRow(row,{decision:'approve',topic:safeTopic,category_id:''})).status,400);
+ assert.equal((await resolveRow(row,{decision:'approve',topic:safeTopic,category_id:'not-a-route'})).status,400);
+ let entered,release;const waiting=new Promise(r=>entered=r);
+ dmReviewDependencies.preflight=(_row,category)=>{assert.equal(category,'support');entered();return new Promise(r=>release=r);};
+ const before=auditCount();
+ const approval=resolveRow(row,{decision:'approve',topic:safeTopic});await waiting;
+ db.prepare("UPDATE categories SET enabled=0 WHERE id='support'").run();
+ db.prepare("INSERT INTO categories(id,name,enabled) VALUES ('fallback','Other',1)").run();
+ release(true);const response=await approval;
+ assert.equal(response.status,409);assert.equal(response.json.status,'pending');assert.equal(calls.length,0);
+ assert.equal(q.get(guild,row.message_id).updated_at,row.updated_at);assert.equal(auditCount(),before);
+});
+
+test('known pre-action scope/route loss returns pending; concurrent manual ticket accurately reports reuse',async()=>{
+ const row=await ingest('Can we discuss the launcher?');
+ dmReviewDependencies.open=async()=>{throw new DmReviewPreflightError('synthetic scope loss before any external action');};
+ const unavailable=await resolveRow(row,{decision:'approve',topic:safeTopic});
+ assert.equal(unavailable.status,200);assert.equal(unavailable.json.decision_applied,false);assert.equal(unavailable.json.outcome,'pending');
+ assert.equal(unavailable.json.review.status,'pending');assert.equal(unavailable.json.review.reason,'ticket_preflight_unavailable');
+ dmReviewDependencies.open=async()=>({ticketId:'manual-race-ticket',reused:true});
+ const reused=await resolveRow(q.get(guild,row.message_id),{decision:'approve',topic:safeTopic});
+ assert.equal(reused.json.decision_applied,true);assert.equal(reused.json.review.status,'existing_ticket');
+ assert.equal(reused.json.review.ticket_id,'manual-race-ticket');
+});
+
 test('unknown creation stays frozen, metadata summary exposes reconciliation, CLI never claims success',async()=>{
  const row=await ingest('Want to discuss a problem.');
  dmReviewDependencies.open=async()=>{calls.push('one-attempt');throw Error('synthetic unknown outcome');};
  const action=await runCli(['approve',row.message_id,'--expect',String(row.updated_at),'--topic-file',topicFile]);
- assert.equal(action.code,2);assert.equal(action.json.review.status,'needs_reconciliation');assert.equal(action.json.review.safe_text,'');
+ assert.equal(action.code,2);assert.equal(action.json.decision_applied,false);assert.equal(action.json.outcome,'needs_reconciliation');assert.equal(action.json.review.status,'needs_reconciliation');assert.equal(action.json.review.safe_text,'');
  const summary=await runCli(['status']);assert.equal(summary.json.needs_reconciliation,1);assert.equal(summary.json.next_reconciliation.message_id,row.message_id);
  const detail=await runCli(['inspect',row.message_id]);assert.equal(detail.json.review.safe_text,'');
  assert.equal((await resolveRow(detail.json.review,{decision:'dismiss'})).status,409);

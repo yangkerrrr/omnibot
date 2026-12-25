@@ -12,6 +12,7 @@ const {default:http}=await import('node:http'),{default:https}=await import('nod
 http.request=blocked;https.request=blocked;net.Socket.prototype.connect=blocked;
 const {db,setSetting}=await import('../src/bot/db.ts');
 const {client,dmReviewDependencies,publishPanel}=await import('../src/bot/discord.ts');
+const {dmReviewQueue}=await import('../src/bot/dm-review.ts');
 const guildId=process.env.DISCORD_GUILD_ID,memberId='120000000000000002',staffId='120000000000000003',staffRole='120000000000000004';
 const user=(id=memberId)=>({id,username:'synthetic',tag:'Synthetic#0000',bot:false});
 let channels,created,createGate,createError,cardError,createdOptions,dmReplies;
@@ -123,7 +124,21 @@ test('reviewed DM and manual creation share the same lock and reuse the already-
  const b=dmReviewDependencies.open({message_id:'120000000000000099',guild_id:guildId,user_id:memberId},'reviewed support issue');
  await new Promise(r=>setImmediate(r));release();
  const [,reviewedId]=await Promise.all([a,b]);
- assert.equal(created,1);assert.equal(countOpen(),1);assert.equal(db.prepare('SELECT id FROM tickets').get().id,reviewedId);
+ assert.equal(created,1);assert.equal(countOpen(),1);assert.equal(db.prepare('SELECT id FROM tickets').get().id,reviewedId.ticketId);assert.equal(reviewedId.reused,true);
+});
+
+test('revoked review scope while waiting for the shared creation lock safely frees reservation without external action',async()=>{
+ setSetting('dm_review_user_ids',JSON.stringify([memberId]));
+ const review=await dmReviewQueue.ingest({messageId:'120000000000000099',guildId,userId:memberId,text:'Can we discuss something?',attachmentCount:0,membershipVerified:true},{open:async()=>assert.fail('ambiguous fixture must not auto-open')});
+ let release;createGate=new Promise(r=>release=r);
+ const manual=interaction();const a=manual.run();
+ await new Promise(r=>setImmediate(r));assert.equal(created,1);
+ const b=dmReviewQueue.approveDecision(guildId,review.message_id,'Minecraft launcher crashes.',{...dmReviewDependencies,preflight:async()=>true},'owner','support',review.updated_at);
+ await new Promise(r=>setImmediate(r));assert.equal(dmReviewQueue.get(guildId,review.message_id).status,'opening');
+ setSetting('dm_review_user_ids','[]');release();
+ const [,decision]=await Promise.all([a,b]);
+ assert.equal(decision.outcome,'pending');assert.equal(decision.review.status,'pending');
+ assert.equal(decision.review.reason,'ticket_preflight_unavailable');assert.equal(created,1);assert.equal(countOpen(),1);
 });
 
 test('all five category questions work without topic and every submitted answer persists',async()=>{

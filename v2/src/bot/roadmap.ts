@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, open, readFile, rename, rm, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { promisify } from 'node:util';
@@ -67,9 +67,35 @@ async function writeJson(path: string, value: unknown) {
   await mkdir(dirname(path), { recursive: true });
   const temporary = `${path}.${process.pid}.${Date.now()}.tmp`;
   try {
-    await writeFile(temporary, JSON.stringify(value, null, 2) + '\n', { flag: 'wx' });
+    await writeFile(temporary, JSON.stringify(value, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
     await rename(temporary, path);
   } finally { await rm(temporary, { force: true }); }
+}
+/** Shared cross-process writer lock for the bot's staff edits and the
+ * reviewed host-side snapshot importer. Readers see whole atomic snapshots.
+ * A crash leaves the lock for an operator to reconcile; never steal it. */
+export async function withRoadmapDataWriteLock<T>(dataPath: string, operation: () => Promise<T>): Promise<T> {
+  const lockPath = resolve(dataPath) + '.write.lock';
+  let handle;
+  try { handle = await open(lockPath, 'wx', 0o600); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new Error('Roadmap writer lock exists; wait or reconcile the interrupted writer.');
+    throw error;
+  }
+  let identity;
+  try {
+    identity = await handle.stat();
+    await handle.writeFile(String(process.pid) + '\n');
+    return await operation();
+  } finally {
+    await handle.close();
+    const current = await lstat(lockPath).catch(error => {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+      throw error;
+    });
+    // Do not unlink someone else's replacement if an operator interfered.
+    if (identity && current?.dev === identity.dev && current.ino === identity.ino) await unlink(lockPath);
+  }
 }
 async function readState(path: string): Promise<RoadmapState | null> {
   let data: unknown;
@@ -130,7 +156,7 @@ export class RoadmapPublisher {
   async read(): Promise<Roadmap> { return validateRoadmap(await readJson(this.options.dataPath)); }
   /** Staff edit; does not publish until explicit call/poll, and preserves item order. */
   upsert(item: RoadmapItem): Promise<void> {
-    return this.serial(async () => {
+    return this.serial(() => withRoadmapDataWriteLock(this.options.dataPath, async () => {
       const data = await this.read();
       const index = data.items.findIndex(existing => existing.id === item.id);
       const existing = index>=0 ? data.items[index] : data.items.find(row=>row.project===item.project);
@@ -138,18 +164,18 @@ export class RoadmapPublisher {
       if (index >= 0 && JSON.stringify(data.items[index]) === JSON.stringify(validated)) return;
       if (index >= 0) data.items[index] = validated;
       else data.items.push(validated);
-      data.updated_at = new Date().toISOString();
+      data.updated_at = new Date(Math.max(Date.now(), Date.parse(data.updated_at) + 1)).toISOString();
       await writeJson(this.options.dataPath, validateRoadmap(data));
-    });
+    }));
   }
   remove(id: string): Promise<boolean> {
-    return this.serial(async () => {
+    return this.serial(() => withRoadmapDataWriteLock(this.options.dataPath, async () => {
       const data = await this.read();
       const items = data.items.filter(item => item.id !== id);
       if (items.length === data.items.length) return false;
-      await writeJson(this.options.dataPath, { ...data, items, updated_at: new Date().toISOString() });
+      await writeJson(this.options.dataPath, { ...data, items, updated_at: new Date(Math.max(Date.now(), Date.parse(data.updated_at) + 1)).toISOString() });
       return true;
-    });
+    }));
   }
   publish(transport: RoadmapTransport): Promise<PublishResult> {
     return this.serial(async () => {

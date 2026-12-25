@@ -1,7 +1,6 @@
 import { Client, type ChatInputCommandInteraction, ChannelType, MessageFlags, PermissionFlagsBits, SlashCommandBuilder } from 'discord.js';
-import { readFile } from 'node:fs/promises';
 import { resolve, dirname, join } from 'node:path';
-import { createHash } from 'node:crypto';
+import { roadmapRendererRevision } from '../../scripts/roadmap_fonts.mjs';
 import { RoadmapPublisher, ROADMAP_MARKER, STATUSES, type RoadmapItem, type RoadmapStatus, type RoadmapTransport, type RoadmapImage, scriptRenderer } from './roadmap.js';
 
 const configured = () => process.env.ROADMAP_CHANNEL_ID?.trim() || '';
@@ -22,15 +21,7 @@ function publisher() {
     instance = new RoadmapPublisher({
       ...paths,
       render: scriptRenderer(paths.renderer),
-      rendererRevision: async () => {
-        const hash = createHash('sha256').update(await readFile(paths.renderer));
-        const svgPath = resolve(dirname(paths.renderer), 'render_roadmap.mjs');
-        if (svgPath !== paths.renderer) {
-          try { hash.update(await readFile(svgPath)); }
-          catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
-        }
-        return hash.digest('hex');
-      },
+      rendererRevision: () => roadmapRendererRevision(paths.renderer),
     });
   }
   return instance;

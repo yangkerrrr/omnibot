@@ -28,6 +28,12 @@ jobs:
       - name: Check public source boundary
         run: node scripts/check_public_source.mjs
       - run: npm ci
+      - name: Install the same explicit roadmap fonts as the production image
+        run: |
+          if ! test -r /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf || ! test -r /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf || ! test -r /usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf || ! test -r /usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends fonts-dejavu-core
+          fi
       - run: npm run build
       - run: npm test
       - name: Build production image on CI, never on the host
@@ -52,7 +58,7 @@ jobs:
           retention-days: 30
       - name: Package the bot and dashboard
         if: github.event_name == 'push' && github.ref == 'refs/heads/v2'
-        run: tar -czf omnibot-v2.tar.gz dist public package.json package-lock.json README.md .env.example
+        run: tar -czf omnibot-v2.tar.gz dist public package.json package-lock.json README.md ROADMAP.md .env.example scripts/render_roadmap.mjs scripts/render_roadmap_png.mjs scripts/roadmap_fonts.mjs scripts/roadmap_review.mjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: github.event_name == 'push' && github.ref == 'refs/heads/v2'
         with:

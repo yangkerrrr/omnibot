@@ -45,7 +45,7 @@ export function renderRoadmap(data){
  const H=start+headH+30+max*(rowH+rowGap)+56;
  const date=new Date(data.updated_at);
  const stamp=isNaN(date)?'UNDATED':new Intl.DateTimeFormat('en-GB',{day:'2-digit',month:'short',year:'numeric',timeZone:'Africa/Johannesburg'}).format(date).toUpperCase();
- let svg=`<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-labelledby="title desc" font-family="Inter, Arial, Helvetica, sans-serif"><title id="title">We Create SMP / Development Atlas</title><desc id="desc">BrassUI-inspired community development roadmap, listing completed, in-progress, queued and planned work.</desc>
+ let svg=`<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-labelledby="title desc" font-family="DejaVu Sans"><title id="title">We Create SMP / Development Atlas</title><desc id="desc">BrassUI-inspired community development roadmap, listing completed, in-progress, queued and planned work.</desc>
 <defs><pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse"><path d="M32 0H0V32" stroke="#fff" stroke-opacity=".086" stroke-width="1" fill="none"/></pattern><pattern id="micro" width="4" height="4" patternUnits="userSpaceOnUse"><rect width="2" height="1" fill="#fff" opacity=".024"/></pattern></defs>
 <rect width="${W}" height="${H}" fill="${C.page}"/><rect width="${W}" height="${H}" fill="#121618" opacity=".32"/>
 <rect x="0" y="0" width="${W}" height="125" fill="${C.panel}"/><rect x="0" y="124" width="${W}" height="2" fill="${C.inner}"/>
@@ -56,7 +56,7 @@ ${pxText('DEVELOPMENT ATLAS',174,66,4.4,C.copper)}
 <rect x="1388" y="31" width="2" height="59" fill="${C.inner}"/>
 <text x="1410" y="48" font-size="13.5" fill="${C.muted}" font-weight="550" letter-spacing="1.9">COMMUNITY ROADMAP</text>
 <text x="1410" y="72" font-size="21" font-weight="650" fill="${C.strong}">${esc(stamp)}</text>
-<text x="1410" y="94" font-size="13" font-family="monospace" fill="${C.muted}">SAST / LAST CHANGE</text>
+<text x="1410" y="94" font-size="13" font-family="DejaVu Sans Mono" fill="${C.muted}">SAST / LAST CHANGE</text>
 <rect x="45" y="147" width="5" height="19" fill="${C.copper}"/>${pxText('ROADMAP',61,147,2.6,C.strong)}
 <text x="255" y="163" font-size="16" fill="${C.muted}">${data.items.length} ENTRIES</text>
 <text x="1876" y="161" font-size="14" text-anchor="end" fill="${C.muted}">DEVELOPMENT / ROADMAP STATUS</text>`;
@@ -67,7 +67,7 @@ ${pxText('DEVELOPMENT ATLAS',174,66,4.4,C.copper)}
   svg+=keycap(x+9,start+9,colW-18,headH,s.key==='busy');
   svg+=`<rect x="${x+12}" y="${start+13}" width="5" height="${headH-12}" fill="${s.accent}"/>`;
   svg+=pxText(s.label,x+28,start+23,3.25,s.accent);
-  svg+=`<text x="${x+colW-24}" y="${start+46}" text-anchor="end" font-family="monospace" font-weight="700" font-size="21" fill="${s.accent}">${String(items.length).padStart(2,'0')}</text>`;
+  svg+=`<text x="${x+colW-24}" y="${start+46}" text-anchor="end" font-family="DejaVu Sans Mono" font-weight="700" font-size="21" fill="${s.accent}">${String(items.length).padStart(2,'0')}</text>`;
   const body=start+headH+23;
   // A hairline atlas guide gives the list a native quest-map rhythm, not a fake dependency graph.
   if(items.length>1)svg+=`<path d="M${x+43} ${body+32}V${body+(items.length-1)*(rowH+rowGap)+32}" stroke="#ffffff" stroke-opacity=".086" stroke-width="2"/>`;
@@ -76,15 +76,15 @@ ${pxText('DEVELOPMENT ATLAS',174,66,4.4,C.copper)}
    svg+=panel(x+14,y,cw,rowH,C.element,C.elementBorder);
    svg+=`<rect x="${x+18}" y="${y+18}" width="3" height="43" fill="${s.accent}"/>`;
    svg+=nodeTile(x+28,y+17,42,s);
-   svg+=`<text x="${tx}" y="${y+26}" fill="${s.accent}" font-weight="550" font-family="monospace" letter-spacing="1.1" font-size="12.5">${esc(projects[item.project]||item.project.toUpperCase())}</text>`;
+   svg+=`<text x="${tx}" y="${y+26}" fill="${s.accent}" font-weight="550" font-family="DejaVu Sans Mono" letter-spacing="1.1" font-size="12.5">${esc(projects[item.project]||item.project.toUpperCase())}</text>`;
    const title=wrap(item.title,25,2), detail=wrap(item.detail,43,2);
    title.forEach((l,k)=>svg+=pxText(l,tx,y+39+k*24,2.25,C.strong));
    const detailY=y+(title.length===2?107:88);
-   detail.forEach((l,k)=>svg+=`<text x="${x+28}" y="${detailY+k*20}" fill="${C.text}" fill-opacity=".72" font-family="monospace" font-size="15.2">${esc(l)}</text>`);
+   detail.forEach((l,k)=>svg+=`<text x="${x+28}" y="${detailY+k*20}" fill="${C.text}" fill-opacity=".72" font-family="DejaVu Sans Mono" font-size="15.2">${esc(l)}</text>`);
    if(item.link)svg+=`<g stroke="${s.accent}" stroke-width="1.8" fill="none" transform="translate(${x+colW-35} ${y+15})"><path d="M1 11L11 1M4 1h7v7"/></g>`;
   })
  }
- const foot=H-21;svg+=`<text x="45" y="${foot}" fill="${C.muted}" font-size="14.5">COMPLETED = IMPLEMENTED / TESTED, NOT NECESSARILY DEPLOYED. PLANNED = CONCEPTS, NOT PROMISES.</text><text x="1876" y="${foot}" text-anchor="end" fill="${C.copper}" font-family="monospace" font-size="14">WE CREATE SMP / YINGSTUDIOS</text></svg>`;
+ const foot=H-21;svg+=`<text x="45" y="${foot}" fill="${C.muted}" font-size="14.5">COMPLETED = IMPLEMENTED / TESTED, NOT NECESSARILY DEPLOYED. PLANNED = CONCEPTS, NOT PROMISES.</text><text x="1876" y="${foot}" text-anchor="end" fill="${C.copper}" font-family="DejaVu Sans Mono" font-size="14">WE CREATE SMP / YINGSTUDIOS</text></svg>`;
  return svg;
 }
 if(process.argv[1] && import.meta.url===pathToFileURL(path.resolve(process.argv[1])).href){const source=process.argv[2]||'roadmap.json',out=process.argv[3]||'roadmap.svg';const data=JSON.parse(await fs.readFile(source,'utf8'));await fs.writeFile(out,renderRoadmap(data));console.log(out);}
@@ -103,7 +103,7 @@ function groupOf(i){return String(i.page||DEFAULT_GROUPS[i.project]||i.projectLa
 function safeName(s){return String(s).toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')||'other'}
 function pageBase(data,H,title,sub,pageNumber,pageTotal){
  const date=new Date(data.updated_at);const stamp=isNaN(date)?'UNDATED':new Intl.DateTimeFormat('en-GB',{day:'2-digit',month:'short',year:'numeric',timeZone:'Africa/Johannesburg'}).format(date).toUpperCase();
- return `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${WIDE}" height="${H}" viewBox="0 0 ${WIDE} ${H}" font-family="Arial, Helvetica, sans-serif" role="img"><title>We Create SMP / ${esc(title)}</title><desc>${esc(sub)}</desc>
+ return `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${WIDE}" height="${H}" viewBox="0 0 ${WIDE} ${H}" font-family="DejaVu Sans" role="img"><title>We Create SMP / ${esc(title)}</title><desc>${esc(sub)}</desc>
  <defs><pattern id="atlasgrid" width="32" height="32" patternUnits="userSpaceOnUse"><path d="M32 0H0V32" stroke="#fff" stroke-opacity=".086" stroke-width="1" fill="none"/></pattern></defs>
  <rect width="${WIDE}" height="${H}" fill="${C.page}"/><rect width="${WIDE}" height="${H}" fill="#121618" opacity=".32"/>
  <rect width="${WIDE}" height="126" fill="${C.panel}"/><rect y="124" width="${WIDE}" height="2" fill="${C.inner}"/>
@@ -114,14 +114,14 @@ function pageBase(data,H,title,sub,pageNumber,pageTotal){
  <rect x="1420" y="29" width="2" height="64" fill="${C.inner}"/>
  <text x="1441" y="49" font-size="13" fill="${C.muted}" letter-spacing="1.5">TEAM ROADMAP / SAST</text>
  <text x="1441" y="74" font-size="21" font-weight="700" fill="${C.strong}">${esc(stamp)}</text>
- <text x="1870" y="74" text-anchor="end" font-size="21" font-family="monospace" font-weight="700" fill="${C.copper}">${String(pageNumber).padStart(2,'0')} / ${String(pageTotal).padStart(2,'0')}</text>
+ <text x="1870" y="74" text-anchor="end" font-size="21" font-family="DejaVu Sans Mono" font-weight="700" fill="${C.copper}">${String(pageNumber).padStart(2,'0')} / ${String(pageTotal).padStart(2,'0')}</text>
  <rect x="46" y="151" width="5" height="19" fill="${C.copper}"/>
  <text x="64" y="171" fill="${C.strong}" font-size="26" font-weight="700">${esc(title.toUpperCase())}</text>
- <text x="1873" y="170" text-anchor="end" font-family="monospace" font-size="15" fill="${C.muted}">${esc(sub)}</text>`;
+ <text x="1873" y="170" text-anchor="end" font-family="DejaVu Sans Mono" font-size="15" fill="${C.muted}">${esc(sub)}</text>`;
 }
-function footer(H){return `<path d="M45 ${H-37}H1875" stroke="${C.inner}"/><text x="46" y="${H-15}" font-size="13.5" fill="${C.muted}">COMPLETED = IMPLEMENTED / VERIFIED, NOT NECESSARILY DEPLOYED. PLANNED = CONCEPTS, NOT PROMISES.</text><text x="1875" y="${H-15}" text-anchor="end" font-size="13.5" font-family="monospace" fill="${C.copper}">WE CREATE SMP / YINGSTUDIOS</text></svg>`}
+function footer(H){return `<path d="M45 ${H-37}H1875" stroke="${C.inner}"/><text x="46" y="${H-15}" font-size="13.5" fill="${C.muted}">COMPLETED = IMPLEMENTED / VERIFIED, NOT NECESSARILY DEPLOYED. PLANNED = CONCEPTS, NOT PROMISES.</text><text x="1875" y="${H-15}" text-anchor="end" font-size="13.5" font-family="DejaVu Sans Mono" fill="${C.copper}">WE CREATE SMP / YINGSTUDIOS</text></svg>`}
 function countBy(items){return Object.fromEntries(stages.map(s=>[s.key,items.filter(i=>i.status===s.key).length]))}
-function countStrip(x,y,w,items){const counts=countBy(items),part=Math.floor(w/4);return stages.map((s,i)=>`<rect x="${x+i*part}" y="${y}" width="${part-10}" height="37" fill="${C.element}" stroke="${C.elementBorder}"/><rect x="${x+i*part}" y="${y}" width="4" height="37" fill="${s.accent}"/><text x="${x+i*part+12}" y="${y+24}" font-size="12.5" font-weight="650" fill="${s.accent}">${s.key==='busy'?'BUSY':s.label}</text><text x="${x+i*part+part-23}" y="${y+25}" text-anchor="end" font-size="18" font-family="monospace" font-weight="700" fill="${C.strong}">${String(counts[s.key]).padStart(2,'0')}</text>`).join('')}
+function countStrip(x,y,w,items){const counts=countBy(items),part=Math.floor(w/4);return stages.map((s,i)=>`<rect x="${x+i*part}" y="${y}" width="${part-10}" height="37" fill="${C.element}" stroke="${C.elementBorder}"/><rect x="${x+i*part}" y="${y}" width="4" height="37" fill="${s.accent}"/><text x="${x+i*part+12}" y="${y+24}" font-size="12.5" font-weight="650" fill="${s.accent}">${s.key==='busy'?'BUSY':s.label}</text><text x="${x+i*part+part-23}" y="${y+25}" text-anchor="end" font-size="18" font-family="DejaVu Sans Mono" font-weight="700" fill="${C.strong}">${String(counts[s.key]).padStart(2,'0')}</text>`).join('')}
 function overviewPage(data,groups,pages){
  const rowH=159,colW=900,rows=Math.ceil(groups.length/2),Y=258,H=Y+rows*(rowH+15)+50;
  let svg=pageBase(data,H,'Service overview',`${data.items.length} FEATURES / ${groups.length} CHAPTERS`,1,pages.length+1);
@@ -131,7 +131,7 @@ function overviewPage(data,groups,pages){
   const first=pages.findIndex(p=>p.group===g.name)+2,last=pages.reduce((v,p,i)=>p.group===g.name?i+2:v,first)
   svg+=panel(x,y,colW,rowH,C.panel,C.inner);
   svg+=keycap(x+12,y+11,57,48,n===0);
-  svg+=`<text x="${x+40}" y="${y+42}" text-anchor="middle" font-family="monospace" font-size="20" font-weight="700" fill="${C.copper}">${String(n+1).padStart(2,'0')}</text><text x="${x+83}" y="${y+42}" fill="${C.strong}" font-size="26" font-weight="700">${esc(g.name)}</text><text x="${x+colW-20}" y="${y+42}" text-anchor="end" font-family="monospace" font-size="16" fill="${C.copper}">PAGE ${String(first).padStart(2,'0')}${last>first?'–'+last:''}</text>`;
+  svg+=`<text x="${x+40}" y="${y+42}" text-anchor="middle" font-family="DejaVu Sans Mono" font-size="20" font-weight="700" fill="${C.copper}">${String(n+1).padStart(2,'0')}</text><text x="${x+83}" y="${y+42}" fill="${C.strong}" font-size="26" font-weight="700">${esc(g.name)}</text><text x="${x+colW-20}" y="${y+42}" text-anchor="end" font-family="DejaVu Sans Mono" font-size="16" fill="${C.copper}">PAGE ${String(first).padStart(2,'0')}${last>first?'–'+last:''}</text>`;
   const featured=[...new Set(g.items.map(i=>i.projectLabel||projects[i.project]||i.project))];const serviceText=featured.join(' · ');
   wrap(serviceText,100,2).forEach((l,i)=>svg+=`<text x="${x+22}" y="${y+78+i*18}" font-size="15" fill="${C.muted}">${esc(l)}</text>`);
   svg+=countStrip(x+21,y+108,colW-34,g.items);
@@ -143,13 +143,13 @@ function featureCard(item,x,y,w,h){
  let r=panel(x,y,w,h,C.element,C.elementBorder);
  r+=nodeTile(x+17,y+14,44,s);
  const project=item.projectLabel||projects[item.project]||String(item.project).toUpperCase();
- r+=`<text x="${x+74}" y="${y+24}" font-family="monospace" font-size="13.2" fill="${s.accent}" font-weight="650" letter-spacing=".8">${esc(project.toUpperCase().slice(0,66))}</text>`;
+ r+=`<text x="${x+74}" y="${y+24}" font-family="DejaVu Sans Mono" font-size="13.2" fill="${s.accent}" font-weight="650" letter-spacing=".8">${esc(project.toUpperCase().slice(0,66))}</text>`;
  const label=s.key==='busy'?'IN PROGRESS':s.label, badgeW=Math.max(100,label.length*9+24);
  r+=`<rect x="${x+w-badgeW-15}" y="${y+10}" width="${badgeW}" height="28" fill="${s.key==='busy'?C.copperTop:C.panel}" stroke="${s.key==='busy'?C.copperEdge:C.elementBorder}"/><text x="${x+w-badgeW/2-15}" y="${y+29}" font-size="12.5" font-weight="650" text-anchor="middle" fill="${s.accent}">${label}</text>`;
  wrap(item.title,62,2).forEach((l,i)=>r+=`<text x="${x+74}" y="${y+56+i*23}" fill="${C.strong}" font-size="23" font-weight="650">${esc(l)}</text>`)
  const detailY=wrap(item.title,62,2).length===2?y+102:y+91;
  const detail=wrap(item.detail,95,2);
- detail.forEach((l,i)=>r+=`<text x="${x+20}" y="${detailY+i*20}" fill="${C.text}" fill-opacity=".76" font-family="monospace" font-size="14.6">${esc(l)}</text>`);
+ detail.forEach((l,i)=>r+=`<text x="${x+20}" y="${detailY+i*20}" fill="${C.text}" fill-opacity=".76" font-family="DejaVu Sans Mono" font-size="14.6">${esc(l)}</text>`);
  return r
 }
 function detailPage(data,page,pageIndex,total){

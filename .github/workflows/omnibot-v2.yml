@@ -58,7 +58,13 @@ jobs:
           retention-days: 30
       - name: Package the bot and dashboard
         if: github.event_name == 'push' && github.ref == 'refs/heads/v2'
-        run: tar -czf omnibot-v2.tar.gz dist public package.json package-lock.json README.md ROADMAP.md .env.example scripts/render_roadmap.mjs scripts/render_roadmap_png.mjs scripts/roadmap_fonts.mjs scripts/roadmap_review.mjs
+        run: |
+          set -euo pipefail
+          tar -czf omnibot-v2.tar.gz dist public package.json package-lock.json README.md ROADMAP.md DM_REVIEW.md .env.example scripts/render_roadmap.mjs scripts/render_roadmap_png.mjs scripts/roadmap_fonts.mjs scripts/roadmap_review.mjs scripts/dm-review.mjs
+          listing="$(tar -tzf omnibot-v2.tar.gz)"
+          for member in ROADMAP.md DM_REVIEW.md scripts/render_roadmap.mjs scripts/render_roadmap_png.mjs scripts/roadmap_fonts.mjs scripts/roadmap_review.mjs scripts/dm-review.mjs; do
+            grep -Fxq -- "$member" <<<"$listing"
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: github.event_name == 'push' && github.ref == 'refs/heads/v2'
         with:

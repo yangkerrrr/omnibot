@@ -2,7 +2,6 @@ import { createHash } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Resvg } from '@resvg/resvg-js';
 
 // The image installs fonts-dejavu-core at this exact in-container location.
 // Never ask resvg to discover host/system fonts; discovery can silently render
@@ -50,7 +49,10 @@ export function roadmapFontOptions(fontFiles) {
 // Rendering success alone is not enough: missing glyphs yielded valid PNGs
 // with only static panels and logos. Check real alpha from all four font faces
 // before any roadmap page is written.
-export function verifyRoadmapTextRendering(font) {
+export async function verifyRoadmapTextRendering(font) {
+  // The revision helper is imported by the bot even with the roadmap disabled.
+  // Load native rendering only in the explicit render process, not bot startup.
+  const { Resvg } = await import('@resvg/resvg-js');
   for (const family of ['DejaVu Sans', 'DejaVu Sans Mono']) {
     for (const weight of ['400', '700']) {
       const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="180" height="40"><text x="3" y="30" font-family="' + family + '" font-weight="' + weight + '" font-size="24">Roadmap 97</text></svg>';

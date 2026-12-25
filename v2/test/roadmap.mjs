@@ -150,7 +150,7 @@ test('font bytes are included in revision and a missing or corrupt font fails cl
   await assert.rejects(scriptRenderer(RENDERER)(validateRoadmap(sample())),/Required roadmap font unavailable/);
   await rm(changed);
   await assert.rejects(roadmapRendererRevision(RENDERER),/Required roadmap font unavailable/);
-  assert.throws(()=>verifyRoadmapTextRendering({loadSystemFonts:false,fontFiles:[]}),/textless PNG/);
+  await assert.rejects(verifyRoadmapTextRendering({loadSystemFonts:false,fontFiles:[]}),/textless PNG/);
 });
 
 test('same roadmap data repaints the same Discord post on renderer-only revision change',async t=>{

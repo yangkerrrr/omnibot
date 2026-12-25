@@ -11,7 +11,7 @@ const pages = renderRoadmapPages(input);
 if(!Array.isArray(pages)||pages.length<1||pages.length>10)throw new Error('Roadmap must contain one to ten pages.');
 const { fontFiles } = await loadRoadmapFonts();
 const font = roadmapFontOptions(fontFiles);
-verifyRoadmapTextRendering(font);
+await verifyRoadmapTextRendering(font);
 const seen=new Set();
 const manifest=[];
 for(const page of pages){

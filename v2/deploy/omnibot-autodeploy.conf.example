@@ -1,0 +1,5 @@
+# Host-local file. Install as /etc/omnibot-autodeploy.conf with root ownership.
+# Confirm these against the live host before enabling the timer. No secrets here.
+OMNIBOT_LIVE_COMPOSE=/absolute/path/to/live/compose.yaml
+OMNIBOT_DEPLOY_STATE_DIR=/var/lib/omnibot-autodeploy
+OMNIBOT_HEALTH_URL=http://127.0.0.1:3001/health

@@ -71,12 +71,31 @@ export class DmReviewQueue {
   pending(guildId:string):ReviewRow[]{
     return this.database.prepare("SELECT * FROM dm_reviews WHERE guild_id=? AND status IN ('pending','opening','needs_reconciliation') ORDER BY created_at DESC LIMIT 100").all(guildId) as ReviewRow[];
   }
+  // Owner delivery is explicitly restricted to currently configured review senders.
+  ownerPending(guildId:string,userIds:string[]):ReviewRow[]{
+    if(!validReviewUserIds(userIds)||!userIds.length)return [];
+    const placeholders=userIds.map(()=>'?').join(',');
+    return this.database.prepare(`SELECT * FROM dm_reviews WHERE guild_id=? AND user_id IN (${placeholders})
+      AND status IN ('pending','opening','needs_reconciliation') ORDER BY created_at ASC,message_id ASC LIMIT 100`).all(guildId,...userIds) as ReviewRow[];
+  }
+  ownerSummary(guildId:string,userIds:string[]){
+    const empty={pending:0,opening:0,needs_reconciliation:0,next_pending:null,next_opening:null,next_reconciliation:null};
+    if(!validReviewUserIds(userIds)||!userIds.length)return empty;
+    const placeholders=userIds.map(()=>'?').join(',');
+    const rows=this.database.prepare(`SELECT status,COUNT(*) count FROM dm_reviews WHERE guild_id=? AND user_id IN (${placeholders})
+      AND status IN ('pending','opening','needs_reconciliation') GROUP BY status`).all(guildId,...userIds) as {status:string;count:number}[];
+    const count=(status:ReviewStatus)=>Number(rows.find(row=>row.status===status)?.count||0);
+    const next=(status:ReviewStatus)=>this.database.prepare(`SELECT message_id,status,reason,created_at,updated_at FROM dm_reviews
+      WHERE guild_id=? AND user_id IN (${placeholders}) AND status=? ORDER BY created_at ASC,message_id ASC LIMIT 1`).get(guildId,...userIds,status)||null;
+    return {pending:count('pending'),opening:count('opening'),needs_reconciliation:count('needs_reconciliation'),next_pending:next('pending'),next_opening:next('opening'),next_reconciliation:next('needs_reconciliation')};
+  }
   private audit(row:ReviewRow,status:ReviewStatus,reason:string,actor:string){
     this.database.prepare('INSERT INTO audit_log(action,actor_id,detail,created_at) VALUES (?,?,?,?)').run('dm_review.'+status,actor,'message='+row.message_id+'; reason='+reason,Date.now());
   }
-  private transition(row:ReviewRow,expected:ReviewStatus, status:ReviewStatus,reason:string,actor:string,ticketId:string|null=null){
+  private transition(row:ReviewRow,expected:ReviewStatus, status:ReviewStatus,reason:string,actor:string,ticketId:string|null=null,expectedUpdatedAt:number|null=null){
     const terminal=status==='opened'||status==='dismissed'||status==='existing_ticket';
-    const updated=this.database.prepare("UPDATE dm_reviews SET status=?,reason=?,updated_at=?,ticket_id=?,safe_text=CASE WHEN ?=1 THEN '' ELSE safe_text END WHERE guild_id=? AND message_id=? AND status=?").run(status,reason,Date.now(),ticketId,terminal?1:0,row.guild_id,row.message_id,expected);
+    // Revisions are monotonic even for two transitions in the same millisecond.
+    const updated=this.database.prepare("UPDATE dm_reviews SET status=?,reason=?,updated_at=MAX(updated_at+1,?),ticket_id=?,safe_text=CASE WHEN ?=1 THEN '' ELSE safe_text END WHERE guild_id=? AND message_id=? AND status=? AND (? IS NULL OR updated_at=?)").run(status,reason,Date.now(),ticketId,terminal?1:0,row.guild_id,row.message_id,expected,expectedUpdatedAt,expectedUpdatedAt);
     if(Number(updated.changes)===1)this.audit(row,status,reason,actor);
     return Number(updated.changes)===1;
   }
@@ -104,28 +123,30 @@ export class DmReviewQueue {
     if(verdict!=='support'){this.transition(row,'pending','pending','ai_uncertain','dm-review-ai');return this.get(input.guildId,input.messageId);}
     return this.approve(row.guild_id,row.message_id,triage.safeText,deps,'dm-review-ai');
   }
-  dismiss(guildId:string,messageId:string,actor:string):ReviewRow|undefined{
+  dismiss(guildId:string,messageId:string,actor:string,expectedUpdatedAt:number|null=null):ReviewRow|undefined{
     const row=this.get(guildId,messageId);
     // Never dismiss an uncertain side effect: an operator must verify the Discord channel first.
-    if(row?.status==='pending')this.transition(row,'pending','dismissed','owner_dismissed',actor);
+    if(row?.status==='pending')this.transition(row,'pending','dismissed','owner_dismissed',actor,null,expectedUpdatedAt);
     return this.get(guildId,messageId);
   }
-  async approve(guildId:string,messageId:string,topic:string,deps:Dependencies,actor:string,categoryId?:string):Promise<ReviewRow|undefined>{
+  async approve(guildId:string,messageId:string,topic:string,deps:Dependencies,actor:string,categoryId?:string,expectedUpdatedAt:number|null=null):Promise<ReviewRow|undefined>{
     const row=this.get(guildId,messageId);
-    if(!row||row.status!=='pending')return row;
+    if(!row||row.status!=='pending'||(expectedUpdatedAt!==null&&row.updated_at!==expectedUpdatedAt))return row;
     const checked=triageDm(topic,0);
-    if(!checked.safeText||checked.kind==='casual')throw new Error('Provide a safe, concrete support topic without credentials, links or attachments.');
+    if(!checked.safeText||checked.kind!=='candidate')throw new Error('Provide a safe, concrete support topic without credentials, links or attachments.');
     if(deps.preflight){
       try{
-        if(!await deps.preflight(row,categoryId)){this.transition(row,'pending','pending','ticket_preflight_unavailable',actor);return this.get(guildId,messageId);}
+        if(!await deps.preflight(row,categoryId)){this.transition(row,'pending','pending','ticket_preflight_unavailable',actor,null,expectedUpdatedAt);return this.get(guildId,messageId);}
       }catch{
-        this.transition(row,'pending','pending','ticket_preflight_unavailable',actor);return this.get(guildId,messageId);
+        this.transition(row,'pending','pending','ticket_preflight_unavailable',actor,null,expectedUpdatedAt);return this.get(guildId,messageId);
       }
     }
+    const fresh=this.get(guildId,messageId);
+    if(!fresh||fresh.status!=='pending'||(expectedUpdatedAt!==null&&fresh.updated_at!==expectedUpdatedAt))return fresh;
     const existing=this.existing(row.guild_id,row.user_id);
-    if(existing){this.transition(row,'pending','existing_ticket','existing_open_ticket',actor,existing.id);return this.get(guildId,messageId);}
+    if(existing){this.transition(row,'pending','existing_ticket','existing_open_ticket',actor,existing.id,expectedUpdatedAt);return this.get(guildId,messageId);}
     let claimed=false;
-    try{claimed=this.transition(row,'pending','opening','awaiting_ticket_creation',actor);}catch{
+    try{claimed=this.transition(row,'pending','opening','awaiting_ticket_creation',actor,null,expectedUpdatedAt);}catch{
       // A per-user unique index prevents overlapping creations and freezes a user if an earlier creation has unknown outcome.
       return this.get(guildId,messageId);
     }

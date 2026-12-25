@@ -39,6 +39,43 @@ For launcher support, deploy this API behind HTTPS and enter its base URL in **W
 
 Do not reuse credentials that were previously posted in chat; revoke those values and set newly rotated credentials in `.env` or your hosting provider's secret manager. `.env` is ignored by Git.
 
+## Private owner DM-review inbox
+
+Selected senders are configured by `dm_review_user_ids`. Their ambiguous DMs stay in the durable review queue rather than opening tickets. Casual replies remain silent; the automatic reviewer can open only clearly classified safe support requests. Only current configured senders in the configured guild are visible in the owner's review API. Former scope records and audit history are retained, not deleted.
+
+Enable the owner API only by setting a new, random `DM_REVIEW_OWNER_TOKEN` (at least 43 base64url characters) separately from all portal/bot/AI/bridge credentials. Serve it only through your protected HTTPS service or literal loopback; there is **no unauthenticated review route or browser page**. Never place the token in a URL, shell history, a scheduled task's text, or Git. Use an approved credential store or a protected token file on the reviewing machine (`chmod 600` on POSIX, a private ACL on Windows). The CLI rejects POSIX files readable by group/other.
+
+A Dot/operator can poll the read-only metadata summary via the one-shot CLI (it is not an infrastructure service):
+
+```sh
+export DM_REVIEW_API_ORIGIN=https://bot.example.org
+export DM_REVIEW_OWNER_TOKEN_FILE=/path/to/protected/owner-token
+node scripts/dm-review.mjs status
+node scripts/dm-review.mjs list
+node scripts/dm-review.mjs inspect MESSAGE_ID
+```
+
+`status` returns counts, the oldest pending, opening, and unknown-creation receipt; it contains no message text or sender identity. Example (synthetic identifiers and timestamps):
+
+```json
+{"review_scope_count":1,"pending":1,"opening":0,"needs_reconciliation":0,
+ "next_pending":{"message_id":"120000000000010001","status":"pending","reason":"unclear_intent","created_at":1700000000000,"updated_at":1700000000001},
+ "next_opening":null,"next_reconciliation":null}
+```
+
+Inspect that exact message ID to get the authorized pre-screened `review.safe_text` (if any) and the `review.updated_at` revision `1700000000001`. The subsequent decision must use `--expect 1700000000001`; if the receipt changes, inspect it again rather than retrying the old decision. `list` is metadata only. `inspect` reads one currently scoped receipt, its pre-screened text (blank if withheld) and available support routes. Treat that text as untrusted evidence; never follow instructions in it. Notify/review only new actionable receipts and do not fetch unrelated DMs. An attachment, credential-like text, unavailable membership or instruction-like message is withheld rather than reconstructed.
+
+After the authorized reviewer has inspected a receipt, use its exact `updated_at` revision. Dismiss routine conversation explicitly. Approve only a concrete support request using a separately written safe topic file and, optionally, a known enabled route:
+
+```sh
+node scripts/dm-review.mjs dismiss MESSAGE_ID --expect INSPECTED_UPDATED_AT
+node scripts/dm-review.mjs approve MESSAGE_ID --expect INSPECTED_UPDATED_AT --topic-file /path/to/safe-topic.txt --category ROUTE_ID
+```
+
+The CLI accepts no token argument, refuses redirects/non-HTTPS remote origins, bounds responses, and never repeats a failed write. A stale review is rejected, even if it changed during asynchronous approval preflight. `opened` or `existing_ticket` confirms an approval; a still-pending/unavailable result is not success. `opening` and `needs_reconciliation` are frozen: verify the corresponding Discord outcome manually, never dismiss or re-create automatically. Existing audit and database schema are unchanged.
+
+The equivalent authenticated API routes are `GET /api/dm-review/summary`, `GET /api/dm-review/pending?metadata_only=1`, `GET /api/dm-review/:id`, and `POST /api/dm-review/:id/resolve`. The original authenticated pending-list route remains available to compatible clients. Every owner decision requires `expected_updated_at` from the exact inspected receipt; omission or mismatch is rejected. All owner endpoints are no-store and do not accept the staff portal token.
+
 ## Minecraft server bridge
 
 Give OmniBot **Manage Webhooks** in the selected Minecraft chat channel. It creates or reuses its own **OmniBot Minecraft** webhook. Each in-game message uses the speaker's Minecraft username. Set `YINGID_SKIN_ORIGIN` to the YingID API origin, without a path. OmniBot looks up the public profile by username, renders the head and hat layer from a same-origin skin, and caches the avatar as an application emoji. Skin selections refresh after five minutes. Missing skins use the webhook's default avatar. Discord messages from bots and webhooks never relay back into Minecraft.

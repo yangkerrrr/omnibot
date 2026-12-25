@@ -129,7 +129,7 @@ test('owner review API disabled by default and staff portal token never implies 
  const pending=await q.ingest(dm('Possibly later?'),deps());
  assert.equal((await call(resolve,{}, {decision:'dismiss'},pending.message_id)).status,401);
  assert.equal(q.get(guild,pending.message_id).status,'pending');
- assert.equal((await call(resolve,auth,{decision:'dismiss'},pending.message_id)).status,200);
+ assert.equal((await call(resolve,auth,{decision:'dismiss',expected_updated_at:pending.updated_at},pending.message_id)).status,200);
  assert.equal(q.get(guild,pending.message_id).status,'dismissed');
  process.env.PORTAL_ACCESS_CODE=process.env.DM_REVIEW_OWNER_TOKEN;assert.equal((await call(get,auth)).status,503);
 });
@@ -163,7 +163,7 @@ test('authenticated HTTP approve route executes only an explicit safe topic for 
  const calls=[];
  dmReviewDependencies.preflight=async r=>r.user_id===scoped&&r.guild_id===guild;
  dmReviewDependencies.open=async (r,topic,category)=>{calls.push({user:r.user_id,topic,category});return 'approved-mock-ticket'};
- const invoke=async(body)=>{const output={status:200};await handler({headers:{authorization:'Bearer '+process.env.DM_REVIEW_OWNER_TOKEN},body,params:{id:row.message_id}},{setHeader(){},status(s){output.status=s;return this;},json(v){output.body=v;return this;}});return output};
+ const invoke=async(body)=>{const output={status:200};await handler({headers:{authorization:'Bearer '+process.env.DM_REVIEW_OWNER_TOKEN},body:{expected_updated_at:row.updated_at,...body},params:{id:row.message_id}},{setHeader(){},status(s){output.status=s;return this;},json(v){output.body=v;return this;}});return output};
  try{
   assert.equal((await invoke({decision:'approve',topic:'My password is abc'})).status,400);assert.equal(calls.length,0);
   const approved=await invoke({decision:'approve',topic:'Minecraft launcher crashes on join.',category_id:'support'});
